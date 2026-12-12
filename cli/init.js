@@ -58,7 +58,8 @@ async function requestJson(url, fetchImpl) {
     headers: {
       Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'vibe-orchestra-cli'
+      'User-Agent': 'vibe-orchestra-cli',
+      ...(process.env.GITHUB_TOKEN ? { Authorization: 'Bearer ' + process.env.GITHUB_TOKEN } : {})
     }
   });
   if (!response.ok) {
@@ -280,7 +281,10 @@ async function downloadVendorFiles({
       encodeURIComponent(vendor.owner) + '/' + encodeURIComponent(vendor.repo) +
       '/v1/' + segments.map(encodeURIComponent).join('/');
     const response = await fetchImpl(rawUrl, {
-      headers: { 'User-Agent': 'vibe-orchestra-cli' }
+      headers: {
+        'User-Agent': 'vibe-orchestra-cli',
+        ...(process.env.GITHUB_TOKEN ? { Authorization: 'Bearer ' + process.env.GITHUB_TOKEN } : {})
+      }
     });
     if (!response.ok) {
       throw new Error('فشل تنزيل ' + entry.path + ' من Vendor Tag v1 (HTTP ' +
