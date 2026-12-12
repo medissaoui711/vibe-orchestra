@@ -105,8 +105,8 @@ jobs:
           grep -Fq 'Gate DEFINE:** OPEN' VIBE.md
 
           node "$GITHUB_WORKSPACE/cli/start.js" start <<'PLAN_ANSWERS'
-نعم
-PLAN_ANSWERS
+          نعم
+          PLAN_ANSWERS
 
           test -s PLAN.md
           grep -Fq 'اسم المشروع:** plan-approved' PLAN.md
