@@ -192,6 +192,15 @@ jobs:
 
           cp -R . "$TEST_ROOT/build-guard"
           cd "$TEST_ROOT/build-guard"
+          cat > PLAN.md <<'PLAN_DRAFT'
+          # PLAN.md — Unapproved test fixture
+          - **اسم المشروع:** rejected-project
+          1. **Draft task**
+             - الميزة: اختبار
+             - الملفات التي ستُنشأ:
+               - `src/draft.ts`
+             - الاعتماديات: لا توجد
+          PLAN_DRAFT
           sed -i 's/المرحلة الحالية:\*\* DEFINE/المرحلة الحالية:** BUILD/' VIBE.md
           output="$(node "$GITHUB_WORKSPACE/cli/start.js" start)"
           printf '%s\n' "$output"
