@@ -34,6 +34,8 @@ jobs:
         run: |
           set -euo pipefail
           printf 'Dashboard\n2\n6,7\n' | node cli/init.js init test-project
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Verify generated project contents
         shell: bash
