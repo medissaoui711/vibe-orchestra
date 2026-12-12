@@ -31,33 +31,81 @@ jobs:
 
       - name: Run init with deterministic answers
         shell: bash
-        run: |
-          set -euo pipefail
-          printf 'Dashboard\n2\n6,7\n' | node cli/init.js init test-project
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Verify generated project contents
-        shell: bash
         run: |
           set -euo pipefail
-          test -f test-project/.mcp.json
-          test -f test-project/VIBE.md
-          test -f test-project/.vibe/orchestrator-skill.md
-          test -d test-project/.vibe/mods
-          test -d test-project/.vibe/stages
-          test -d test-project/.vibe/gates
-          test -f test-project/BaseTemplate.tsx
-          test -f test-project/BaseTemplate.test.tsx
-          test -f test-project/.vibe/skills/agent-skills/code-review-and-quality/SKILL.md
-          test -f test-project/.vibe/skills/agent-skills/spec-driven-development/SKILL.md
-          grep -q 'المرحلة الحالية:** DEFINE' test-project/VIBE.md
-          grep -q 'نسخة Vendor:** v1' test-project/VIBE.md
-          echo 'PASS: generated project contains Orchestra assets, Template #2, and Skills #6/#7.'
-          echo 'Downloaded project files:'
-          find test-project -type f -print | sort
+          printf 'Dashboard\\n2\\n6,7\\n' | node cli/init.js init test-project
+
+      - name: Diagnose generated project contents
+        shell: bash
+        run: |
+          set -uo pipefail
+          failures=0
+
+          check_file() {
+            local path="$1"
+            if [[ -f "$path" ]]; then
+              echo "PASS file: $path"
+            else
+              echo "FAIL missing file: $path"
+              failures=$((failures + 1))
+            fi
+          }
+
+          check_dir() {
+            local path="$1"
+            if [[ -d "$path" ]]; then
+              echo "PASS directory: $path"
+            else
+              echo "FAIL missing directory: $path"
+              failures=$((failures + 1))
+            fi
+          }
+
+          check_file test-project/.mcp.json
+          check_file test-project/VIBE.md
+          check_file test-project/.vibe/orchestrator-skill.md
+          check_dir test-project/.vibe/mods
+          check_dir test-project/.vibe/stages
+          check_dir test-project/.vibe/gates
+          check_file test-project/BaseTemplate.tsx
+          check_file test-project/BaseTemplate.test.tsx
+          check_file test-project/.vibe/skills/agent-skills/code-review-and-quality/SKILL.md
+          check_file test-project/.vibe/skills/agent-skills/spec-driven-development/SKILL.md
+
+          if [[ -f test-project/VIBE.md ]]; then
+            if grep -q 'المرحلة الحالية:** DEFINE' test-project/VIBE.md; then
+              echo "PASS manifest stage: DEFINE"
+            else
+              echo "FAIL manifest stage is not DEFINE"
+              failures=$((failures + 1))
+            fi
+            if grep -q 'نسخة Vendor:** v1' test-project/VIBE.md; then
+              echo "PASS manifest Vendor version: v1"
+            else
+              echo "FAIL manifest Vendor version is not v1"
+              failures=$((failures + 1))
+            fi
+          fi
+
+          echo
+          echo "Generated files (if project directory exists):"
+          if [[ -d test-project ]]; then
+            find test-project -type f -print | sort
+          else
+            echo "FAIL test-project directory was not created"
+            failures=$((failures + 1))
+          fi
+
+          if [[ "$failures" -gt 0 ]]; then
+            echo "FAIL: $failures verification check(s) failed."
+            exit 1
+          fi
+          echo "PASS: generated project contains Orchestra assets, Template #2, and Skills #6/#7."
 
       - name: Upload generated test project
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: test-project-init-output
