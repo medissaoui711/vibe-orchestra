@@ -64,7 +64,7 @@ jobs:
           grep -Fq 'Gate PLAN:** OPEN' VIBE.md
 
           build_output="$(node "$GITHUB_WORKSPACE/cli/start.js" start)"
-          printf '%s\\n' "$build_output"
+          printf '%s\n' "$build_output"
           grep -Fq 'تم إنشاء هيكل المشروع. المرحلة التالية: VERIFY.' <<< "$build_output"
           test -s BUILD_LOG.md
           grep -Fq 'المرحلة الحالية:** VERIFY' VIBE.md
