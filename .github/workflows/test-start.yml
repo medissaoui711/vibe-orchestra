@@ -139,7 +139,7 @@ jobs:
             'نعم' | node "$GITHUB_WORKSPACE/cli/start.js" start
 
           set +e
-          printf '%s\n' 'لا' | node "$GITHUB_WORKSPACE/cli/start.js" start > "$TEST_ROOT/plan-rejection.log" 2>&1
+          printf '%s\n' 'لا' 'أضف خطوة توثيقية' | node "$GITHUB_WORKSPACE/cli/start.js" start > "$TEST_ROOT/plan-rejection.log" 2>&1
           status=$?
           set -e
           if [[ "$status" -ne 0 ]]; then
@@ -155,6 +155,8 @@ jobs:
             exit 1
           fi
           grep -Fq 'بانتظار موافقة المستخدم على هذه الخطة.' PLAN.md
+          grep -Fq 'أضف خطوة توثيقية' PLAN.md
+          grep -Fq 'المراجعة:** 2' PLAN.md
           grep -Fq 'لم تتم الموافقة على الخطة' "$TEST_ROOT/plan-rejection.log"
           echo 'PASS: PLAN rejection leaves the stage unchanged and Gate PLAN closed.'
 
