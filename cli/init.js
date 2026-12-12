@@ -232,7 +232,7 @@ async function downloadVendorFiles({
     const files = vendor.tree.filter(entry =>
       entry.type === 'blob' && entry.path.startsWith(prefix)
     );
-    if (!files.some(entry => /(^|\\/)SKILL\\.md$/i.test(entry.path))) {
+    if (!files.some(entry => /(^|\/)SKILL\.md$/i.test(entry.path))) {
       throw new Error('لم يعثر على SKILL.md داخل Skill المختارة: ' + skill);
     }
     skillFiles.push(...files.map(entry => ({ ...entry, skillRoot: skill })));
@@ -247,7 +247,7 @@ async function downloadVendorFiles({
     ...skillFiles.map(item => ({
       entry: item,
       destination: path.join(projectDirectory, '.vibe', 'skills',
-        ...safeRelativePath(item.path).split('/'))
+        ...safeRelativePath(item.path.startsWith('skills/') ? item.path.slice(7) : item.path).split('/'))
     }))
   ];
 
