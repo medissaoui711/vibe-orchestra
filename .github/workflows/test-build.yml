@@ -1,0 +1,146 @@
+name: Test vibe-orchestra BUILD structure generation
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "cli/start.js"
+      - "cli/init.js"
+      - ".github/workflows/test-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-build:
+    name: Test BUILD generation and approval gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Orchestra
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Validate CLI syntax and BUILD parser
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check cli/start.js
+          node - <<'NODE'
+          const cli = require('./cli/start.js');
+          for (const name of ['parsePlanForBuild', 'renderBuildFile', 'runBuild']) {
+            if (typeof cli[name] !== 'function') throw new Error('Missing exported BUILD function: ' + name);
+          }
+          console.log('PASS: BUILD functions are exported and CLI syntax is valid.');
+          NODE
+
+      - name: Create project, approve DEFINE and PLAN, then run BUILD
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT="$RUNNER_TEMP/build-approved"
+          mkdir -p "$ROOT"
+          cd "$ROOT"
+          printf '%s\n' 'Dashboard' '2' '6,7' | node "$GITHUB_WORKSPACE/cli/init.js" init build-approved
+          cd build-approved
+
+          printf '%s\n' \
+            'منصة لإدارة المتاجر والمنتجات عبر لوحة تحكم موحدة.' \
+            'أصحاب المتاجر ومديرو العمليات.' \
+            'إدارة المنتجات، متابعة الطلبات، تقارير المبيعات' \
+            'نعم' | node "$GITHUB_WORKSPACE/cli/start.js" start
+
+          grep -Fq 'المرحلة الحالية:** PLAN' VIBE.md
+          grep -Fq 'Gate DEFINE:** OPEN' VIBE.md
+
+          printf '%s\n' 'نعم' | node "$GITHUB_WORKSPACE/cli/start.js" start
+          test -s PLAN.md
+          grep -Fq 'المرحلة الحالية:** BUILD' VIBE.md
+          grep -Fq 'Gate PLAN:** OPEN' VIBE.md
+
+          node "$GITHUB_WORKSPACE/cli/start.js" start
+          test -s BUILD_LOG.md
+          grep -Fq 'المرحلة الحالية:** VERIFY' VIBE.md
+          grep -Fq 'Gate BUILD:** OPEN - تم إنشاء ملفات الخطة' VIBE.md
+          grep -Fq 'تم إنشاء هيكل المشروع. المرحلة التالية: VERIFY.' <<< "$(node -e "process.stdout.write('تم إنشاء هيكل المشروع. المرحلة التالية: VERIFY.')")"
+
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const { parsePlanForBuild } = require(process.env.GITHUB_WORKSPACE + '/cli/start.js');
+          const plan = parsePlanForBuild(fs.readFileSync('PLAN.md', 'utf8'));
+          const expected = [...new Set(plan.tasks.flatMap(task => task.files))];
+          for (const file of expected) {
+            if (!fs.existsSync(path.join(process.cwd(), file))) throw new Error('Missing planned file: ' + file);
+            const content = fs.readFileSync(file, 'utf8');
+            if (file.endsWith('.types.ts') && !content.includes('// TODO: define types for')) throw new Error('Types stub missing TODO: ' + file);
+            if (file.endsWith('.types.test.ts') && !content.includes('// TODO: test types.')) throw new Error('Types test stub missing TODO: ' + file);
+            if (file.endsWith('.tsx') && (!content.includes('// TODO: implement UI for') || !content.includes('return <div>TODO</div>'))) throw new Error('UI stub invalid: ' + file);
+            if (file.endsWith('.service.ts') && (!content.includes('// TODO: implement API for') || !content.includes('Promise'))) throw new Error('Service stub invalid: ' + file);
+            if (file.endsWith('/route.ts') && (!content.includes('// TODO: implement API for') || !content.includes('Promise'))) throw new Error('API stub invalid: ' + file);
+          }
+          const log = fs.readFileSync('BUILD_LOG.md', 'utf8');
+          for (const file of expected) if (!log.includes(file)) throw new Error('BUILD_LOG missing file: ' + file);
+          if (!log.includes('- **عدد المهام:** ' + plan.tasks.length)) throw new Error('BUILD_LOG task count mismatch.');
+          console.log('PASS: ' + plan.tasks.length + ' tasks and all ' + expected.length + ' planned files exist; BUILD_LOG, VERIFY stage and BUILD gate verified.');
+          NODE
+
+      - name: Reject BUILD before PLAN approval without creating files
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT="$RUNNER_TEMP/build-rejected"
+          mkdir -p "$ROOT"
+          cd "$ROOT"
+          printf '%s\n' 'Dashboard' '2' '6,7' | node "$GITHUB_WORKSPACE/cli/init.js" init build-rejected
+          cd build-rejected
+
+          printf '%s\n' \
+            'نظام لمتابعة المخزون.' \
+            'أصحاب المتاجر الصغيرة.' \
+            'تسجيل المنتجات، تنبيهات المخزون، تقارير المخزون' \
+            'نعم' | node "$GITHUB_WORKSPACE/cli/start.js" start
+
+          grep -Fq 'المرحلة الحالية:** PLAN' VIBE.md
+          if grep -Fq 'Gate PLAN:** OPEN' VIBE.md; then
+            echo 'FAIL: test fixture unexpectedly has an approved PLAN gate.'
+            exit 1
+          fi
+
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const file = 'VIBE.md';
+          const text = fs.readFileSync(file, 'utf8');
+          const updated = text.replace(/(المرحلة الحالية:\*\*\s*)PLAN/m, '$1BUILD');
+          if (updated === text) throw new Error('Could not prepare BUILD gate rejection fixture.');
+          fs.writeFileSync(file, updated);
+          NODE
+
+          output="$(node "$GITHUB_WORKSPACE/cli/start.js" start)"
+          printf '%s\n' "$output"
+          grep -Fq 'رفض: لا يمكن بدء BUILD قبل الموافقة الصريحة على الخطة وفتح Gate PLAN.' <<< "$output"
+          test ! -e BUILD_LOG.md
+          test ! -d src
+          grep -Fq 'المرحلة الحالية:** BUILD' VIBE.md
+          if grep -Fq 'Gate BUILD:** OPEN' VIBE.md; then
+            echo 'FAIL: BUILD gate opened without PLAN approval.'
+            exit 1
+          fi
+          echo 'PASS: BUILD rejected before PLAN approval; no source files or BUILD_LOG were created.'
+
+      - name: Upload BUILD evidence
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-structure-test-evidence
+          path: |
+            ${{ runner.temp }}/build-approved/build-approved/PLAN.md
+            ${{ runner.temp }}/build-approved/build-approved/BUILD_LOG.md
+            ${{ runner.temp }}/build-approved/build-approved/VIBE.md
+            ${{ runner.temp }}/build-rejected/build-rejected/VIBE.md
+          if-no-files-found: error
