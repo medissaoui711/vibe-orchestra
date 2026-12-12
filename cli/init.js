@@ -81,7 +81,15 @@ async function fetchVendorIndex(registry, fetchImpl = globalThis.fetch) {
   const repoInfo = parseGitHubRepository(vendor.repository);
   const apiRoot = 'https://api.github.com/repos/' +
     encodeURIComponent(repoInfo.owner) + '/' + encodeURIComponent(repoInfo.repo);
-  const tag = await requestJson(apiRoot + '/git/ref/tags/v1', fetchImpl);
+  let tag;
+  try {
+    tag = await requestJson(apiRoot + '/git/ref/tags/v1', fetchImpl);
+  } catch (error) {
+    if (error.status === 404) {
+      throw new Error('Tag v1 غير موجود في Vendor. أنشئ Tag باسم v1 على آخر Commit مستقر ثم أعد تشغيل init.');
+    }
+    throw error;
+  }
   if (!tag.object || !tag.object.sha || !['commit', 'tag'].includes(tag.object.type)) {
     throw new Error('Tag v1 في Vendor غير صالح أو لا يشير إلى Git object معروف.');
   }
