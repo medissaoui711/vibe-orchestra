@@ -112,6 +112,14 @@ jobs:
             echo 'FAIL: test fixture unexpectedly has an approved PLAN gate.'
             exit 1
           fi
+          # Generate a draft PLAN but deliberately leave its approval gate closed.
+          node "$GITHUB_WORKSPACE/cli/start.js" start </dev/null
+          test -s PLAN.md
+          grep -Fq 'المرحلة الحالية:** PLAN' VIBE.md
+          if grep -Fq 'Gate PLAN:** OPEN' VIBE.md; then
+            echo 'FAIL: draft PLAN unexpectedly opened its approval gate.'
+            exit 1
+          fi
 
           node - <<'NODE'
           const fs = require('node:fs');
