@@ -4,7 +4,7 @@
   "description": "A gated six-stage orchestration layer for Vibe Vendor assets.",
   "license": "UNLICENSED",
   "bin": {
-    "vibe-orchestra": "./cli/init.js"
+    "vibe-orchestra": "./cli/start.js"
   },
   "files": [
     "orchestrator/",
