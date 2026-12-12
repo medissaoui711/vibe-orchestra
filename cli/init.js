@@ -74,51 +74,55 @@ async function fetchVendorIndex(registry, fetchImpl = globalThis.fetch) {
     throw new Error('يتطلب vibe-orchestra إصدار Node.js 18 أو أحدث لدعم fetch المدمج.');
   }
   const vendor = registry && registry.vendor;
-  if (!vendor || typeof vendor.repository !== 'string' || typeof vendor.version !== 'string') {
-    throw new Error('registry-link.json يجب أن يحتوي vendor.repository و vendor.version.');
+  if (!vendor || typeof vendor.repository !== 'string' || vendor.version !== 'v1') {
+    throw new Error('يجب أن يحدد registry-link.json مستودع Vendor والنسخة v1 حرفياً.');
   }
 
   const repoInfo = parseGitHubRepository(vendor.repository);
   const apiRoot = 'https://api.github.com/repos/' +
     encodeURIComponent(repoInfo.owner) + '/' + encodeURIComponent(repoInfo.repo);
-  const metadata = await requestJson(apiRoot, fetchImpl);
-
-  let tree;
-  let resolvedRef = vendor.version;
-  try {
-    // Resolve the declared version first. Fall back only if v1 is not a Git ref.
-    tree = await requestJson(apiRoot + '/git/trees/' +
-      encodeURIComponent(vendor.version) + '?recursive=1', fetchImpl);
-  } catch (error) {
-    if (error.status !== 404) throw error;
-    resolvedRef = metadata.default_branch;
-    tree = await requestJson(apiRoot + '/git/trees/' +
-      encodeURIComponent(metadata.default_branch) + '?recursive=1', fetchImpl);
+  const tag = await requestJson(apiRoot + '/git/ref/tags/v1', fetchImpl);
+  if (!tag.object || !tag.object.sha || !['commit', 'tag'].includes(tag.object.type)) {
+    throw new Error('Tag v1 في Vendor غير صالح أو لا يشير إلى Git object معروف.');
   }
 
+  let commitSha = tag.object.sha;
+  if (tag.object.type === 'tag') {
+    const annotatedTag = await requestJson(apiRoot + '/git/tags/' + commitSha, fetchImpl);
+    if (annotatedTag.object?.type !== 'commit' || !annotatedTag.object.sha) {
+      throw new Error('Tag v1 يجب أن يشير في النهاية إلى Commit.');
+    }
+    commitSha = annotatedTag.object.sha;
+  }
+
+  const tree = await requestJson(apiRoot + '/git/trees/' +
+    encodeURIComponent(commitSha) + '?recursive=1', fetchImpl);
   if (!Array.isArray(tree.tree) || tree.truncated) {
-    throw new Error('فهرس Vendor غير مكتمل؛ أوقف init لتجنب عرض قائمة ناقصة.');
+    throw new Error('فهرس Vendor عند Tag v1 غير مكتمل؛ أوقف init لتجنب تنزيل محتوى ناقص.');
   }
 
   const templates = tree.tree
-    .filter(entry => entry.type === 'tree' && /^templates\/[^/]+$/.test(entry.path))
+    .filter(entry => entry.type === 'tree' && /^templates\\/[^/]+$/.test(entry.path))
     .map(entry => entry.path)
     .sort((a, b) => a.localeCompare(b));
 
   const skills = tree.tree
-    .filter(entry => entry.type === 'blob' && /(^|\/)SKILL\.md$/i.test(entry.path))
-    .map(entry => entry.path.replace(/\/SKILL\.md$/i, ''))
+    .filter(entry => entry.type === 'blob' && /(^|\\/)SKILL\\.md$/i.test(entry.path))
+    .map(entry => entry.path.replace(/\\/SKILL\\.md$/i, ''))
     .sort((a, b) => a.localeCompare(b));
 
   if (templates.length === 0) {
-    throw new Error('لم يعثر فهرس Vendor على أي Template داخل templates/.');
+    throw new Error('لم يعثر فهرس Vendor عند Tag v1 على أي Template داخل templates/.');
   }
   return {
     templates,
     skills,
+    tree: tree.tree,
+    owner: repoInfo.owner,
+    repo: repoInfo.repo,
     repository: vendor.repository,
-    version: vendor.version,
-    resolvedRef
+    version: 'v1',
+    commitSha
   };
 }
 
@@ -196,6 +200,92 @@ async function copyRequiredAssets(projectDirectory, orchestraRoot = ORCHESTRA_RO
   }
 }
 
+
+function safeRelativePath(relativePath) {
+  const normalized = relativePath.replace(/\\/g, '/');
+  if (!normalized || normalized.startsWith('/') ||
+      normalized.split('/').some(part => !part || part === '.' || part === '..') ||
+      /^[a-zA-Z]:/.test(normalized)) {
+    throw new Error('مسار ملف غير آمن في فهرس Vendor: ' + relativePath);
+  }
+  return normalized;
+}
+
+async function downloadVendorFiles({
+  projectDirectory,
+  vendor,
+  selectedTemplate,
+  selectedSkills,
+  fetchImpl = globalThis.fetch
+}) {
+  const templatePrefix = selectedTemplate + '/';
+  const templateFiles = vendor.tree.filter(entry =>
+    entry.type === 'blob' && entry.path.startsWith(templatePrefix)
+  );
+  if (templateFiles.length === 0) {
+    throw new Error('لا يحتوي Template المختار على ملفات قابلة للتنزيل: ' + selectedTemplate);
+  }
+
+  const skillFiles = [];
+  for (const skill of selectedSkills) {
+    const prefix = skill + '/';
+    const files = vendor.tree.filter(entry =>
+      entry.type === 'blob' && entry.path.startsWith(prefix)
+    );
+    if (!files.some(entry => /(^|\\/)SKILL\\.md$/i.test(entry.path))) {
+      throw new Error('لم يعثر على SKILL.md داخل Skill المختارة: ' + skill);
+    }
+    skillFiles.push(...files.map(entry => ({ ...entry, skillRoot: skill })));
+  }
+
+  const downloads = [
+    ...templateFiles.map(entry => ({
+      entry,
+      destination: path.join(projectDirectory,
+        ...safeRelativePath(entry.path.slice(templatePrefix.length)).split('/'))
+    })),
+    ...skillFiles.map(item => ({
+      entry: item,
+      destination: path.join(projectDirectory, '.vibe', 'skills',
+        ...safeRelativePath(item.path).split('/'))
+    }))
+  ];
+
+  const destinations = new Set();
+  for (const item of downloads) {
+    const resolved = path.resolve(item.destination);
+    if (!resolved.startsWith(path.resolve(projectDirectory) + path.sep)) {
+      throw new Error('مسار تنزيل يتجاوز مجلد المشروع.');
+    }
+    if (destinations.has(resolved)) {
+      throw new Error('تعارض في مسارات الملفات المنزلة: ' + resolved);
+    }
+    destinations.add(resolved);
+  }
+
+  for (const { entry, destination } of downloads) {
+    if (entry.mode === '120000' || entry.mode === '160000') {
+      throw new Error('لا يسمح بتنزيل روابط رمزية أو submodules من Vendor: ' + entry.path);
+    }
+    const segments = safeRelativePath(entry.path).split('/');
+    const rawUrl = 'https://raw.githubusercontent.com/' +
+      encodeURIComponent(vendor.owner) + '/' + encodeURIComponent(vendor.repo) +
+      '/v1/' + segments.map(encodeURIComponent).join('/');
+    const response = await fetchImpl(rawUrl, {
+      headers: { 'User-Agent': 'vibe-orchestra-cli' }
+    });
+    if (!response.ok) {
+      throw new Error('فشل تنزيل ' + entry.path + ' من Vendor Tag v1 (HTTP ' +
+        response.status + ').');
+    }
+    const bytes = Buffer.from(await response.arrayBuffer());
+    await fs.mkdir(path.dirname(destination), { recursive: true });
+    await fs.writeFile(destination, bytes, { flag: 'wx' });
+  }
+
+  return downloads.map(item => path.relative(projectDirectory, item.destination));
+}
+
 function buildProjectManifest({ projectName, type, template, skills, vendor }) {
   const selectedSkills = skills.length
     ? skills.map(skill => '- `' + skill + '`').join('\n')
@@ -233,10 +323,7 @@ async function runInit({
     );
     const registry = JSON.parse(registryContent);
     const vendor = await fetchVendorIndex(registry, fetchImpl);
-    if (vendor.resolvedRef !== vendor.version) {
-      output.write('تنبيه: لم يُعثر على Git ref للنسخة ' + vendor.version +
-        '؛ ستُقرأ قوائم Vendor من الفرع ' + vendor.resolvedRef + '.\n');
-    }
+
 
     // Exactly three interactive questions. Without an argument, Q1 collects
     // the project name alongside its required project type.
@@ -283,6 +370,9 @@ async function runInit({
     }
 
     await copyRequiredAssets(projectDirectory, orchestraRoot);
+    const downloadedFiles = await downloadVendorFiles({
+      projectDirectory, vendor, selectedTemplate: template, selectedSkills: skills, fetchImpl
+    });
     const manifest = buildProjectManifest({
       projectName: projectDetails.projectName,
       type: projectDetails.type,
@@ -325,6 +415,7 @@ module.exports = {
   parseProjectDetails,
   parseGitHubRepository,
   fetchVendorIndex,
+  downloadVendorFiles,
   chooseTemplate,
   chooseSkills,
   copyRequiredAssets,
