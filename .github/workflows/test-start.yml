@@ -83,6 +83,81 @@ jobs:
           grep -Fq 'spec-driven-development' SPEC.md
           echo 'PASS: approved Spec exists, VIBE.md is PLAN, and DEFINE gate is OPEN.'
 
+      - name: Test approved PLAN flow and PLAN gate
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TEST_ROOT="$RUNNER_TEMP/vibe-plan-approved"
+          mkdir -p "$TEST_ROOT"
+          cd "$TEST_ROOT"
+
+          printf '%s\\n' 'Dashboard' '2' '6,7' | node "$GITHUB_WORKSPACE/cli/init.js" init plan-approved
+          cd plan-approved
+          printf '%s\\n' \
+            'لوحة تحكم لإدارة المتاجر والمنتجات.' \
+            'أصحاب المتاجر ومديرو العمليات.' \
+            'إدارة المنتجات، متابعة الطلبات، تقارير المبيعات' \
+            'نعم' | node "$GITHUB_WORKSPACE/cli/start.js" start
+
+          grep -Fq 'المرحلة الحالية:** PLAN' VIBE.md
+          grep -Fq 'Gate DEFINE:** OPEN' VIBE.md
+
+          node "$GITHUB_WORKSPACE/cli/start.js" start <<'PLAN_ANSWERS'
+نعم
+PLAN_ANSWERS
+
+          test -s PLAN.md
+          grep -Fq 'اسم المشروع:** plan-approved' PLAN.md
+          grep -Fq '1. **' PLAN.md
+          grep -Fq '9. **' PLAN.md
+          grep -Fq 'files' PLAN.md || grep -Fq 'الملفات التي ستُنشأ' PLAN.md
+          grep -Fq 'الاعتماديات: لا توجد' PLAN.md
+          grep -Fq 'الاعتماديات: المهمة رقم' PLAN.md
+          grep -Fq 'المرحلة الحالية:** BUILD' VIBE.md
+          grep -Fq 'Gate PLAN:** OPEN - تمت الموافقة على الخطة' VIBE.md
+          grep -Fq 'تمت الموافقة على هذه الخطة من المستخدم.' PLAN.md
+          echo 'PASS: PLAN.md contains nine ordered tasks, file paths, dependencies, and approved Gate PLAN.'
+
+      - name: Test PLAN rejection keeps PLAN gate closed
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TEST_ROOT="$RUNNER_TEMP/vibe-plan-rejected"
+          mkdir -p "$TEST_ROOT"
+          cd "$TEST_ROOT"
+
+          printf '%s\\n' 'Dashboard' '2' '6,7' | node "$GITHUB_WORKSPACE/cli/init.js" init plan-rejected
+          cd plan-rejected
+          printf '%s\\n' \
+            'منصة لمتابعة المخزون.' \
+            'أصحاب المتاجر الصغيرة.' \
+            'تسجيل المنتجات، تنبيهات المخزون، تقارير المخزون' \
+            'نعم' | node "$GITHUB_WORKSPACE/cli/start.js" start
+
+          set +e
+          printf '%s\\n' 'لا' | node "$GITHUB_WORKSPACE/cli/start.js" start > "$TEST_ROOT/plan-rejection.log" 2>&1
+          status=$?
+          set -e
+          if [[ "$status" -ne 0 ]]; then
+            echo 'FAIL: rejecting PLAN should exit cleanly with approval pending.'
+            cat "$TEST_ROOT/plan-rejection.log"
+            exit 1
+          fi
+
+          test -s PLAN.md
+          grep -Fq 'المرحلة الحالية:** PLAN' VIBE.md
+          if grep -Fq 'Gate PLAN:** OPEN' VIBE.md; then
+            echo 'FAIL: PLAN gate opened without approval.'
+            exit 1
+          fi
+          grep -Fq 'بانتظار موافقة المستخدم على هذه الخطة.' PLAN.md
+          grep -Fq 'لم تتم الموافقة على الخطة' "$TEST_ROOT/plan-rejection.log"
+          echo 'PASS: PLAN rejection leaves the stage unchanged and Gate PLAN closed.'
+
       - name: Test rejection and BUILD guard
         shell: bash
         env:
