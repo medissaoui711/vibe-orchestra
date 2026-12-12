@@ -76,6 +76,7 @@ jobs:
           const { parsePlanForBuild } = require(process.env.GITHUB_WORKSPACE + '/cli/start.js');
           const plan = parsePlanForBuild(fs.readFileSync('PLAN.md', 'utf8'));
           const expected = [...new Set(plan.tasks.flatMap(task => task.files))];
+          if (expected.length !== 24) throw new Error('Expected all 24 paths from the nine tasks, got ' + expected.length + '.');
           for (const file of expected) {
             if (!fs.existsSync(path.join(process.cwd(), file))) throw new Error('Missing planned file: ' + file);
             const content = fs.readFileSync(file, 'utf8');
