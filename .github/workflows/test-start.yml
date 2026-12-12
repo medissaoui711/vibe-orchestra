@@ -1,4 +1,4 @@
-name: Test vibe-orchestra start and DEFINE gate
+name: Test vibe-orchestra start DEFINE and PLAN gates
 
 on:
   push:
@@ -20,7 +20,7 @@ permissions:
 
 jobs:
   test-start:
-    name: Test start command and DEFINE approval gate
+    name: Test start command, DEFINE and PLAN approval gates
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Orchestra
@@ -50,7 +50,7 @@ jobs:
           npm install --prefix "$INSTALL_ROOT" "$PACKAGE_PATH" --ignore-scripts --no-audit --no-fund
           cd "$INSTALL_ROOT"
           output="$(npx --no-install vibe-orchestra start)"
-          printf '%s\\n' "$output"
+          printf '%s\n' "$output"
           grep -Fq 'لا يوجد مشروع Vibe هنا. شغّل npx vibe-orchestra init أولاً.' <<< "$output"
           echo 'PASS: installed npx vibe-orchestra start resolves to cli/start.js.'
 
@@ -93,9 +93,9 @@ jobs:
           mkdir -p "$TEST_ROOT"
           cd "$TEST_ROOT"
 
-          printf '%s\\n' 'Dashboard' '2' '6,7' | node "$GITHUB_WORKSPACE/cli/init.js" init plan-approved
+          printf '%s\n' 'Dashboard' '2' '6,7' | node "$GITHUB_WORKSPACE/cli/init.js" init plan-approved
           cd plan-approved
-          printf '%s\\n' \
+          printf '%s\n' \
             'لوحة تحكم لإدارة المتاجر والمنتجات.' \
             'أصحاب المتاجر ومديرو العمليات.' \
             'إدارة المنتجات، متابعة الطلبات، تقارير المبيعات' \
@@ -130,16 +130,16 @@ PLAN_ANSWERS
           mkdir -p "$TEST_ROOT"
           cd "$TEST_ROOT"
 
-          printf '%s\\n' 'Dashboard' '2' '6,7' | node "$GITHUB_WORKSPACE/cli/init.js" init plan-rejected
+          printf '%s\n' 'Dashboard' '2' '6,7' | node "$GITHUB_WORKSPACE/cli/init.js" init plan-rejected
           cd plan-rejected
-          printf '%s\\n' \
+          printf '%s\n' \
             'منصة لمتابعة المخزون.' \
             'أصحاب المتاجر الصغيرة.' \
             'تسجيل المنتجات، تنبيهات المخزون، تقارير المخزون' \
             'نعم' | node "$GITHUB_WORKSPACE/cli/start.js" start
 
           set +e
-          printf '%s\\n' 'لا' | node "$GITHUB_WORKSPACE/cli/start.js" start > "$TEST_ROOT/plan-rejection.log" 2>&1
+          printf '%s\n' 'لا' | node "$GITHUB_WORKSPACE/cli/start.js" start > "$TEST_ROOT/plan-rejection.log" 2>&1
           status=$?
           set -e
           if [[ "$status" -ne 0 ]]; then
@@ -205,10 +205,15 @@ PLAN_ANSWERS
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: define-spec-test-evidence
+          name: define-plan-gate-test-evidence
           path: |
             ${{ runner.temp }}/vibe-start-approved/approved-project/SPEC.md
             ${{ runner.temp }}/vibe-start-approved/approved-project/VIBE.md
             ${{ runner.temp }}/vibe-start-rejected/rejected-project/SPEC.md
             ${{ runner.temp }}/vibe-start-rejected/rejected-project/VIBE.md
+            ${{ runner.temp }}/vibe-plan-approved/plan-approved/PLAN.md
+            ${{ runner.temp }}/vibe-plan-approved/plan-approved/VIBE.md
+            ${{ runner.temp }}/vibe-plan-rejected/plan-rejected/PLAN.md
+            ${{ runner.temp }}/vibe-plan-rejected/plan-rejected/VIBE.md
+            ${{ runner.temp }}/vibe-plan-rejected/plan-rejection.log
           if-no-files-found: error
