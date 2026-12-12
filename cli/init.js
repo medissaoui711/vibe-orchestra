@@ -102,13 +102,13 @@ async function fetchVendorIndex(registry, fetchImpl = globalThis.fetch) {
   }
 
   const templates = tree.tree
-    .filter(entry => entry.type === 'tree' && /^templates\\/[^/]+$/.test(entry.path))
+    .filter(entry => entry.type === 'tree' && /^templates\/[^/]+$/.test(entry.path))
     .map(entry => entry.path)
     .sort((a, b) => a.localeCompare(b));
 
   const skills = tree.tree
-    .filter(entry => entry.type === 'blob' && /(^|\\/)SKILL\\.md$/i.test(entry.path))
-    .map(entry => entry.path.replace(/\\/SKILL\\.md$/i, ''))
+    .filter(entry => entry.type === 'blob' && /(^|\/)SKILL\.md$/i.test(entry.path))
+    .map(entry => entry.path.replace(/\/SKILL\.md$/i, ''))
     .sort((a, b) => a.localeCompare(b));
 
   if (templates.length === 0) {
