@@ -325,7 +325,7 @@ async function runInit({
   }
 
   const suppliedName = argv[1];
-  const readline = createInterface({ input, output });
+  let readline;
   let projectDirectory;
   let createdDirectory = false;
 
@@ -336,6 +336,9 @@ async function runInit({
     const registry = JSON.parse(registryContent);
     const vendor = await fetchVendorIndex(registry, fetchImpl);
 
+    // Attach readline only after network discovery. This prevents piped stdin
+    // from reaching EOF and closing the interface while Vendor is loading.
+    readline = createInterface({ input, output });
 
     // Exactly three interactive questions. Without an argument, Q1 collects
     // the project name alongside its required project type.
@@ -411,7 +414,7 @@ async function runInit({
     }
     throw error;
   } finally {
-    readline.close();
+    readline?.close();
   }
 }
 
