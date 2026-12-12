@@ -1,0 +1,47 @@
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "sh",
+      "args": [
+        "-lc",
+        "node \"$VIBE_VENDOR_PATH/mcps/reference-servers/runtime/src/filesystem/dist/index.js\" \"$VIBE_ORCHESTRA_WORKSPACE\""
+      ],
+      "env": {
+        "VIBE_VENDOR_PATH": "../Vibe_vendor",
+        "VIBE_ORCHESTRA_WORKSPACE": "."
+      }
+    },
+    "memory": {
+      "command": "sh",
+      "args": [
+        "-lc",
+        "mkdir -p \"$VIBE_ORCHESTRA_MEMORY_DIR\" && MEMORY_FILE_PATH=\"$VIBE_ORCHESTRA_MEMORY_DIR/orchestra-memory.jsonl\" node \"$VIBE_VENDOR_PATH/mcps/reference-servers/runtime/src/memory/dist/index.js\""
+      ],
+      "env": {
+        "VIBE_VENDOR_PATH": "../Vibe_vendor",
+        "VIBE_ORCHESTRA_MEMORY_DIR": "../.vibe-orchestra"
+      }
+    },
+    "git": {
+      "command": "sh",
+      "args": [
+        "-lc",
+        "uv --directory \"$VIBE_VENDOR_PATH/mcps/reference-servers/runtime/src/git\" run --locked --no-dev mcp-server-git --repository \"$VIBE_ORCHESTRA_WORKSPACE\""
+      ],
+      "env": {
+        "VIBE_VENDOR_PATH": "../Vibe_vendor",
+        "VIBE_ORCHESTRA_WORKSPACE": "."
+      }
+    },
+    "fetch": {
+      "command": "sh",
+      "args": [
+        "-lc",
+        "uv --directory \"$VIBE_VENDOR_PATH/mcps/reference-servers/runtime/src/fetch\" run --locked --no-dev mcp-server-fetch"
+      ],
+      "env": {
+        "VIBE_VENDOR_PATH": "../Vibe_vendor"
+      }
+    }
+  }
+}
