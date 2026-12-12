@@ -99,13 +99,13 @@ async function fetchVendorIndex(registry, fetchImpl = globalThis.fetch) {
   }
 
   const templates = tree.tree
-    .filter(entry => entry.type === 'tree' && /^templates\\/[^/]+$/.test(entry.path))
+    .filter(entry => entry.type === 'tree' && /^templates\/[^/]+$/.test(entry.path))
     .map(entry => entry.path)
     .sort((a, b) => a.localeCompare(b));
 
   const skills = tree.tree
-    .filter(entry => entry.type === 'blob' && /(^|\\/)SKILL\\.md$/i.test(entry.path))
-    .map(entry => entry.path.replace(/\\/SKILL\\.md$/i, ''))
+    .filter(entry => entry.type === 'blob' && /(^|\/)SKILL\.md$/i.test(entry.path))
+    .map(entry => entry.path.replace(/\/SKILL\.md$/i, ''))
     .sort((a, b) => a.localeCompare(b));
 
   if (templates.length === 0) {
@@ -125,7 +125,7 @@ function chooseTemplate(answer, templates) {
   if (Number.isInteger(numeric) && numeric >= 1 && numeric <= templates.length) {
     return templates[numeric - 1];
   }
-  const normalized = value.replace(/^templates\\//, '');
+  const normalized = value.replace(/^templates\//, '');
   const match = templates.find(item =>
     item === value || item === 'templates/' + normalized || item === 'templates/' + value
   );
@@ -195,16 +195,16 @@ async function copyRequiredAssets(projectDirectory, orchestraRoot = ORCHESTRA_RO
 
 function buildProjectManifest({ projectName, type, template, skills, vendor }) {
   const selectedSkills = skills.length
-    ? skills.map(skill => '- \`' + skill + '\`').join('\\n')
+    ? skills.map(skill => '- `' + skill + '`').join('\n')
     : '- لا توجد Skills محددة';
-  return '# VIBE Project\\n\\n' +
-    '- **اسم المشروع:** ' + projectName + '\\n' +
-    '- **نوع المشروع:** ' + type + '\\n' +
-    '- **Template المختار:** \`' + template + '\`\\n' +
-    '- **Skills المختارة:**\\n' + selectedSkills + '\\n' +
-    '- **رابط Vendor:** ' + vendor.repository + '\\n' +
-    '- **نسخة Vendor:** ' + vendor.version + '\\n' +
-    '- **المرحلة الحالية:** DEFINE\\n';
+  return '# VIBE Project\n\n' +
+    '- **اسم المشروع:** ' + projectName + '\n' +
+    '- **نوع المشروع:** ' + type + '\n' +
+    '- **Template المختار:** `' + template + '`\n' +
+    '- **Skills المختارة:**\n' + selectedSkills + '\n' +
+    '- **رابط Vendor:** ' + vendor.repository + '\n' +
+    '- **نسخة Vendor:** ' + vendor.version + '\n' +
+    '- **المرحلة الحالية:** DEFINE\n';
 }
 
 async function runInit({
@@ -236,23 +236,23 @@ async function runInit({
     const firstPrompt = suppliedName
       ? 'ما نوع المشروع؟ ' + PROJECT_TYPES.join(' / ') + ': '
       : 'ما نوع المشروع؟ ' + PROJECT_TYPES.join(' / ') +
-        '\\nأدخل النوع واسم المجلد مفصولين بفاصلة (مثال: متجر, my-store): ';
+        '\nأدخل النوع واسم المجلد مفصولين بفاصلة (مثال: متجر, my-store): ';
     const projectDetails = parseProjectDetails(
       await readline.question(firstPrompt), suppliedName
     );
 
-    output.write('\\nالقوالب المتاحة في Vendor:\\n');
+    output.write('\nالقوالب المتاحة في Vendor:\n');
     vendor.templates.forEach((template, index) =>
-      output.write('  ' + (index + 1) + '. ' + template + '\\n')
+      output.write('  ' + (index + 1) + '. ' + template + '\n')
     );
     const template = chooseTemplate(
       await readline.question('أي Template تريد؟ أدخل الرقم أو المسار: '),
       vendor.templates
     );
 
-    output.write('\\nSkills المتاحة في Vendor:\\n');
+    output.write('\nSkills المتاحة في Vendor:\n');
     vendor.skills.forEach((skill, index) =>
-      output.write('  ' + (index + 1) + '. ' + skill + '\\n')
+      output.write('  ' + (index + 1) + '. ' + skill + '\n')
     );
     const skillsAnswer = await readline.question(
       'أي Skills تريد؟ أدخل الأرقام مفصولة بفاصلة، أو all، أو 0 لعدم الاختيار: '
@@ -288,7 +288,7 @@ async function runInit({
       flag: 'wx'
     });
 
-    output.write('\\nتم إنشاء مشروعك. ابدأ من مرحلة DEFINE. اقرأ .vibe/orchestrator-skill.md\\n');
+    output.write('\nتم إنشاء مشروعك. ابدأ من مرحلة DEFINE. اقرأ .vibe/orchestrator-skill.md\n');
     return {
       projectDirectory,
       projectName: projectDetails.projectName,
@@ -308,7 +308,7 @@ async function runInit({
 
 if (require.main === module) {
   runInit().catch(error => {
-    console.error('\\nخطأ: ' + error.message);
+    console.error('\nخطأ: ' + error.message);
     process.exitCode = 1;
   });
 }
