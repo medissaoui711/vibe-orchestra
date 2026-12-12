@@ -235,7 +235,7 @@ async function runInit({
     const vendor = await fetchVendorIndex(registry, fetchImpl);
     if (vendor.resolvedRef !== vendor.version) {
       output.write('تنبيه: لم يُعثر على Git ref للنسخة ' + vendor.version +
-        '؛ ستُقرأ قوائم Vendor من الفرع ' + vendor.resolvedRef + '.\\n');
+        '؛ ستُقرأ قوائم Vendor من الفرع ' + vendor.resolvedRef + '.\n');
     }
 
     // Exactly three interactive questions. Without an argument, Q1 collects
