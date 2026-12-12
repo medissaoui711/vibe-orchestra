@@ -328,42 +328,64 @@ async function runInit({
   let readline;
   let projectDirectory;
   let createdDirectory = false;
+  let pipedAnswers = null;
+  let answerIndex = 0;
 
   try {
+    // Read piped input as a complete payload before network requests. A
+    // readline interface created after asynchronous discovery can otherwise
+    // miss lines already delivered by the pipe (notably answer #3).
+    if (!input.isTTY) {
+      if (typeof input[Symbol.asyncIterator] !== 'function') {
+        throw new Error('تعذر قراءة مدخلات CLI غير التفاعلية.');
+      }
+      let rawInput = '';
+      for await (const chunk of input) rawInput += chunk.toString();
+      pipedAnswers = rawInput.split(/\\r?\\n/);
+      if (pipedAnswers.at(-1) === '') pipedAnswers.pop();
+    } else {
+      readline = createInterface({ input, output });
+    }
+
+    const ask = async prompt => {
+      if (readline) return readline.question(prompt);
+      output.write(prompt);
+      if (answerIndex >= pipedAnswers.length) {
+        throw new Error('لم يتم توفير الإجابة رقم ' + (answerIndex + 1) + ' من أصل 3.');
+      }
+      return pipedAnswers[answerIndex++];
+    };
+
     const registryContent = await fs.readFile(
       path.join(orchestraRoot, 'registry-link.json'), 'utf8'
     );
     const registry = JSON.parse(registryContent);
     const vendor = await fetchVendorIndex(registry, fetchImpl);
 
-    // Attach readline only after network discovery. This prevents piped stdin
-    // from reaching EOF and closing the interface while Vendor is loading.
-    readline = createInterface({ input, output });
-
-    // Exactly three interactive questions. Without an argument, Q1 collects
-    // the project name alongside its required project type.
+    // Exactly three questions. Without an argument, Q1 collects the project
+    // name alongside its required project type.
     const firstPrompt = suppliedName
       ? 'ما نوع المشروع؟ ' + PROJECT_TYPES.join(' / ') + ': '
       : 'ما نوع المشروع؟ ' + PROJECT_TYPES.join(' / ') +
-        '\nأدخل النوع واسم المجلد مفصولين بفاصلة (مثال: متجر, my-store): ';
+        '\\nأدخل النوع واسم المجلد مفصولين بفاصلة (مثال: متجر, my-store): ';
     const projectDetails = parseProjectDetails(
-      await readline.question(firstPrompt), suppliedName
+      await ask(firstPrompt), suppliedName
     );
 
-    output.write('\nالقوالب المتاحة في Vendor:\n');
+    output.write('\\nالقوالب المتاحة في Vendor:\\n');
     vendor.templates.forEach((template, index) =>
-      output.write('  ' + (index + 1) + '. ' + template + '\n')
+      output.write('  ' + (index + 1) + '. ' + template + '\\n')
     );
     const template = chooseTemplate(
-      await readline.question('أي Template تريد؟ أدخل الرقم أو المسار: '),
+      await ask('أي Template تريد؟ أدخل الرقم أو المسار: '),
       vendor.templates
     );
 
-    output.write('\nSkills المتاحة في Vendor:\n');
+    output.write('\\nSkills المتاحة في Vendor:\\n');
     vendor.skills.forEach((skill, index) =>
-      output.write('  ' + (index + 1) + '. ' + skill + '\n')
+      output.write('  ' + (index + 1) + '. ' + skill + '\\n')
     );
-    const skillsAnswer = await readline.question(
+    const skillsAnswer = await ask(
       'أي Skills تريد؟ أدخل الأرقام مفصولة بفاصلة، أو all، أو 0 لعدم الاختيار: '
     );
     const skills = chooseSkills(skillsAnswer, vendor.skills);
