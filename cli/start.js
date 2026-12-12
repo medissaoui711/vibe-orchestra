@@ -402,10 +402,6 @@ function renderBuildLog(projectName, taskCount, createdFiles, builtAt) {
 }
 
 async function runBuild({ cwd, manifest, output }) {
-  if (!/^\s*-\s*\*\*Gate PLAN:\*\*\s*OPEN\b/m.test(manifest)) {
-    output.write('رفض: لا يمكن بدء BUILD قبل الموافقة الصريحة على الخطة وفتح Gate PLAN.\n');
-    return { status: 'plan-gate-closed' };
-  }
   let planText;
   try { planText = await fs.readFile(path.join(cwd, 'PLAN.md'), 'utf8'); }
   catch (error) {
@@ -414,6 +410,10 @@ async function runBuild({ cwd, manifest, output }) {
       return { status: 'missing-plan' };
     }
     throw error;
+  }
+  if (!/^\s*-\s*\*\*Gate PLAN:\*\*\s*OPEN\b/m.test(manifest)) {
+    output.write('رفض: لا يمكن بدء BUILD قبل الموافقة الصريحة على الخطة وفتح Gate PLAN.\n');
+    return { status: 'plan-gate-closed' };
   }
   const plan = parsePlanForBuild(planText);
   const completedTasks = new Set();
