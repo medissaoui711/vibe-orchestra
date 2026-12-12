@@ -16,7 +16,8 @@ function extractField(manifest, label) {
   const match = manifest.match(new RegExp('^\\s*-\\s*\\*\\*' + escapeRegExp(label) + ':\\*\\*\\s*(.*?)\\s*$', 'm'));
   if (!match) return '';
   const tick = String.fromCharCode(96);
-  return match[1].trim().replace(new RegExp('^' + tick + '|' + tick + '$', 'g'), '');
+  const value = match[1].trim();
+  return value.charCodeAt(0) === 96 && value.charCodeAt(value.length - 1) === 96 ? value.slice(1, -1) : value;
 }
 
 function parseStage(manifest) {
@@ -28,15 +29,20 @@ function extractSkills(manifest) {
   const header = '- **Skills المختارة:**';
   const headerIndex = manifest.indexOf(header);
   if (headerIndex < 0) return [];
-  const tick = String.fromCharCode(96);
   const lines = manifest.slice(headerIndex + header.length).split(/\r?\n/);
   const skills = [];
   for (const line of lines) {
     if (/^\s*-\s*\*\*/.test(line)) break;
     const item = line.match(/^\s*-\s*(.*?)\s*$/);
     if (!item) continue;
-    const value = item[1].trim().replace(new RegExp('^' + tick + '|' + tick + '
-
+    const value = item[1].trim();
+    const unquoted = value.charCodeAt(0) === 96 && value.charCodeAt(value.length - 1) === 96
+      ? value.slice(1, -1)
+      : value;
+    if (unquoted && unquoted !== 'لا توجد Skills محددة') skills.push(unquoted);
+  }
+  return skills;
+}
 async function createPromptSession(input, output) {
   let readline = null;
   let answers = null;
