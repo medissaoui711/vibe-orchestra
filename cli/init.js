@@ -341,7 +341,7 @@ async function runInit({
       }
       let rawInput = '';
       for await (const chunk of input) rawInput += chunk.toString();
-      pipedAnswers = rawInput.split(/\\r?\\n/);
+      pipedAnswers = rawInput.split(/\r?\n/);
       if (pipedAnswers.at(-1) === '') pipedAnswers.pop();
     } else {
       readline = createInterface({ input, output });
