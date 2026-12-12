@@ -1,0 +1,124 @@
+name: Test vibe-orchestra start and DEFINE gate
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "cli/start.js"
+      - "cli/init.js"
+      - "package.json"
+      - ".github/workflows/test-start.yml"
+      - "registry-link.json"
+      - ".mcp.json"
+      - "orchestrator/**"
+      - "mods/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-start:
+    name: Test start command and DEFINE approval gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Orchestra
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Validate CLI entry point
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check cli/start.js
+          node --check cli/init.js
+          node -e "const p=require('./package.json'); if(p.bin?.['vibe-orchestra'] !== './cli/start.js') process.exit(1); console.log('PASS: package bin points to cli/start.js')"
+
+      - name: Test approved DEFINE flow
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TEST_ROOT="$RUNNER_TEMP/vibe-start-approved"
+          mkdir -p "$TEST_ROOT"
+          cd "$TEST_ROOT"
+
+          printf '%s\n' 'Dashboard' '2' '6,7' | node "$GITHUB_WORKSPACE/cli/init.js" init approved-project
+          cd approved-project
+          printf '%s\n' \
+            'منصة لإدارة المتاجر والمنتجات عبر لوحة تحكم موحدة.' \
+            'أصحاب المتاجر ومديرو العمليات.' \
+            'إدارة المنتجات، متابعة الطلبات، تقارير المبيعات' \
+            'نعم' | node "$GITHUB_WORKSPACE/cli/start.js" start
+
+          test -f SPEC.md
+          grep -Fq 'المرحلة الحالية:** PLAN' VIBE.md
+          grep -Fq 'Gate DEFINE:** OPEN - تمت الموافقة على Spec' VIBE.md
+          grep -Fq 'منصة لإدارة المتاجر والمنتجات عبر لوحة تحكم موحدة.' SPEC.md
+          grep -Fq 'أصحاب المتاجر ومديرو العمليات.' SPEC.md
+          grep -Fq 'إدارة المنتجات' SPEC.md
+          grep -Fq 'nextjs-boilerplate' SPEC.md
+          grep -Fq 'code-review-and-quality' SPEC.md
+          grep -Fq 'spec-driven-development' SPEC.md
+          echo 'PASS: approved Spec exists, VIBE.md is PLAN, and DEFINE gate is OPEN.'
+
+      - name: Test rejection and BUILD guard
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TEST_ROOT="$RUNNER_TEMP/vibe-start-rejected"
+          mkdir -p "$TEST_ROOT"
+          cd "$TEST_ROOT"
+
+          printf '%s\n' 'Dashboard' '2' '6,7' | node "$GITHUB_WORKSPACE/cli/init.js" init rejected-project
+          cd rejected-project
+          printf '%s\n' \
+            'نظام لمتابعة المخزون.' \
+            'أصحاب المتاجر.' \
+            'تسجيل المنتجات، تنبيهات المخزون، تقارير' \
+            'لا' \
+            'الوصف: نظام لإدارة المخزون والتنبيهات للمتاجر الصغيرة.' \
+            | node "$GITHUB_WORKSPACE/cli/start.js" start
+
+          test -f SPEC.md
+          grep -Fq 'المرحلة الحالية:** DEFINE' VIBE.md
+          if grep -Fq 'Gate DEFINE:** OPEN' VIBE.md; then
+            echo 'FAIL: Gate opened without approval.'
+            exit 1
+          fi
+          grep -Fq 'نظام لإدارة المخزون والتنبيهات للمتاجر الصغيرة.' SPEC.md
+          grep -Fq 'DRAFT' SPEC.md
+          echo 'PASS: rejection keeps project in DEFINE and gate closed.'
+
+          cp -R . "$TEST_ROOT/build-guard"
+          cd "$TEST_ROOT/build-guard"
+          sed -i 's/المرحلة الحالية:\*\* DEFINE/المرحلة الحالية:** BUILD/' VIBE.md
+          output="$(node "$GITHUB_WORKSPACE/cli/start.js" start)"
+          printf '%s\n' "$output"
+          grep -Fq 'رفض: لا يمكن بدء BUILD قبل الموافقة الصريحة' <<< "$output"
+          grep -Fq 'المرحلة الحالية:** BUILD' VIBE.md
+          if grep -Fq 'Gate DEFINE:** OPEN' VIBE.md; then
+            echo 'FAIL: BUILD guard unexpectedly opened DEFINE gate.'
+            exit 1
+          fi
+          echo 'PASS: BUILD is refused while DEFINE gate is closed.'
+
+      - name: Upload SPEC test evidence
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: define-spec-test-evidence
+          path: |
+            ${{ runner.temp }}/vibe-start-approved/approved-project/SPEC.md
+            ${{ runner.temp }}/vibe-start-approved/approved-project/VIBE.md
+            ${{ runner.temp }}/vibe-start-rejected/rejected-project/SPEC.md
+            ${{ runner.temp }}/vibe-start-rejected/rejected-project/VIBE.md
+          if-no-files-found: error
