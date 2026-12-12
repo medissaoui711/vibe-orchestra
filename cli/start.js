@@ -332,7 +332,7 @@ function parsePlanForBuild(planText) {
     const section = planText.slice(start, end);
     const featureMatch = section.match(/^\s*-\s*الميزة:\s*(.*?)\s*$/m);
     const dependencyMatch = section.match(/^\s*-\s*الاعتماديات:\s*(.*?)\s*$/m);
-    const filesSection = section.match(/^\s*-\s*الملفات التي ستُنشأ:\s*\r?\n([\s\S]*?)(?=^\s*-\s*الاعتماديات:|$)/m);
+    const filesSection = section.match(/^\s*-\s*الملفات التي ستُنشأ:\s*\r?\n([\s\S]*?)(?=^\s*-\s*الاعتماديات:)/m);
     const files = filesSection ? [...filesSection[1].matchAll(/^\s*-\s*\x60([^\x60]+)\x60\s*$/gm)].map(item => item[1].trim()) : [];
     if (Number(match[1]) !== index + 1 || !featureMatch || !dependencyMatch || files.length === 0) throw new Error('بنية المهمة رقم ' + match[1] + ' في PLAN.md غير مكتملة أو غير مرتبة.');
     const dependencyText = dependencyMatch[1].trim();
