@@ -321,6 +321,129 @@ async function runPlan({ cwd, manifest, input, output }) {
   } finally { session.close(); }
 }
 
+
+function parsePlanForBuild(planText) {
+  const projectMatch = planText.match(/^\s*-\s*\*\*اسم المشروع:\*\*\s*(.*?)\s*$/m);
+  const taskMatches = [...planText.matchAll(/^(\d+)\.\s+\*\*(.+?)\*\*\s*$/gm)];
+  if (!projectMatch || taskMatches.length === 0) throw new Error('تعذر استخراج اسم المشروع أو المهام من PLAN.md.');
+  const tasks = taskMatches.map((match, index) => {
+    const start = match.index + match[0].length;
+    const end = index + 1 < taskMatches.length ? taskMatches[index + 1].index : planText.length;
+    const section = planText.slice(start, end);
+    const featureMatch = section.match(/^\s*-\s*الميزة:\s*(.*?)\s*$/m);
+    const dependencyMatch = section.match(/^\s*-\s*الاعتماديات:\s*(.*?)\s*$/m);
+    const filesSection = section.match(/^\s*-\s*الملفات التي ستُنشأ:\s*\r?\n([\s\S]*?)(?=^\s*-\s*الاعتماديات:|$)/m);
+    const files = filesSection ? [...filesSection[1].matchAll(/^\s*-\s*\x60([^\x60]+)\x60\s*$/gm)].map(item => item[1].trim()) : [];
+    if (Number(match[1]) !== index + 1 || !featureMatch || !dependencyMatch || files.length === 0) throw new Error('بنية المهمة رقم ' + match[1] + ' في PLAN.md غير مكتملة أو غير مرتبة.');
+    const dependencyText = dependencyMatch[1].trim();
+    const dependencies = dependencyText.includes('لا توجد') ? [] : [...dependencyText.matchAll(/المهمة رقم\s+(\d+)/g)].map(item => Number(item[1]));
+    if (!dependencyText.includes('لا توجد') && dependencies.length === 0) throw new Error('تعذر قراءة اعتماديات المهمة رقم ' + match[1] + '.');
+    return { id: Number(match[1]), title: match[2].trim(), feature: featureMatch[1].trim(), files, dependencies };
+  });
+  const ids = new Set(tasks.map(task => task.id));
+  for (const task of tasks) for (const dependency of task.dependencies) {
+    if (!ids.has(dependency)) throw new Error('المهمة رقم ' + task.id + ' تعتمد على مهمة غير موجودة: ' + dependency + '.');
+    if (dependency >= task.id) throw new Error('ترتيب الاعتماديات غير صالح: يجب تنفيذ المهمة ' + dependency + ' قبل المهمة ' + task.id + '.');
+  }
+  return { projectName: projectMatch[1].trim(), tasks };
+}
+
+function safeBuildPath(cwd, relativePath) {
+  if (!relativePath || path.isAbsolute(relativePath) || /^[A-Za-z]:/.test(relativePath) || relativePath.includes('\\')) throw new Error('مسار ملف غير آمن في PLAN.md: ' + relativePath);
+  if (relativePath.split('/').some(part => !part || part === '.' || part === '..')) throw new Error('مسار ملف غير آمن في PLAN.md: ' + relativePath);
+  const absolute = path.resolve(cwd, relativePath);
+  const relative = path.relative(cwd, absolute);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('مسار ملف خارج مجلد المشروع: ' + relativePath);
+  return absolute;
+}
+
+function buildIdentifier(value) {
+  const words = String(value).normalize('NFKD').replace(/[^A-Za-z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+  return words.map(word => word.charAt(0).toUpperCase() + word.slice(1)).join('') || 'Feature';
+}
+
+function renderBuildFile(relativePath, feature, taskId) {
+  const base = path.posix.basename(relativePath);
+  const featureId = 'Feature' + String(taskId).padStart(2, '0');
+  if (base.endsWith('.types.ts')) return '// TODO: define types for ' + feature + '\nexport type ' + featureId + 'Types = {};\n';
+  if (base.endsWith('.types.test.ts')) return '// TODO: test types.\n';
+  if (base.endsWith('.service.test.ts')) return '// TODO: test service.\n';
+  if (base.endsWith('.tsx')) return '// TODO: implement UI for ' + feature + '\nexport function ' + buildIdentifier(base.replace(/\.tsx$/, '')) + '() {\n  return <div>TODO</div>;\n}\n';
+  if (base.endsWith('.service.ts')) return '// TODO: implement API for ' + feature + '\nexport function execute' + featureId + '(): Promise<void> {\n  return Promise.resolve();\n}\n';
+  if (relativePath.includes('/api/') || base === 'route.ts') return '// TODO: implement API for ' + feature + '\nexport function GET(): Promise<Response> {\n  return Promise.resolve(new Response());\n}\n';
+  return '// TODO: implement ' + feature + ' (task ' + taskId + ').\n';
+}
+
+function updateManifestAfterBuild(manifest, buildLogHash, builtAt) {
+  const stagePattern = /^(\s*-\s*\*\*المرحلة الحالية:\*\*\s*)BUILD\s*$/m;
+  if (!stagePattern.test(manifest)) throw new Error('تعذر تحديث المرحلة: لم يتم العثور على BUILD في VIBE.md.');
+  let updated = manifest.replace(stagePattern, '$1VERIFY');
+  const gateLine = '- **Gate BUILD:** OPEN - تم إنشاء ملفات الخطة (SHA-256: ' + buildLogHash + ')';
+  const gatePattern = /^\s*-\s*\*\*Gate BUILD:\*\*.*$/m;
+  if (gatePattern.test(updated)) updated = updated.replace(gatePattern, gateLine);
+  else updated = updated.trimEnd() + '\n' + gateLine + '\n';
+  const buildLine = '- **تاريخ BUILD:** ' + builtAt;
+  const buildPattern = /^\s*-\s*\*\*تاريخ BUILD:\*\*.*$/m;
+  if (buildPattern.test(updated)) updated = updated.replace(buildPattern, buildLine);
+  else updated = updated.trimEnd() + '\n' + buildLine + '\n';
+  return updated;
+}
+
+function renderBuildLog(projectName, taskCount, createdFiles, builtAt) {
+  const tick = String.fromCharCode(96);
+  return ['# BUILD_LOG.md — Build Structure Log', '',
+    '- **اسم المشروع:** ' + projectName,
+    '- **عدد المهام:** ' + taskCount,
+    '- **تاريخ البناء:** ' + builtAt, '',
+    '## الملفات التي أنشأها BUILD', '',
+    ...(createdFiles.length ? createdFiles.map(file => '- ' + tick + file + tick) : ['- لم يتم إنشاء ملفات جديدة؛ كانت جميع ملفات الخطة موجودة مسبقاً.']),
+    '', '---', 'تم إنشاء الهيكل الأولي فقط. لا يمثل ذلك تنفيذ منطق الميزات أو اكتمالها.', ''
+  ].join('\n');
+}
+
+async function runBuild({ cwd, manifest, output }) {
+  if (!/^\s*-\s*\*\*Gate PLAN:\*\*\s*OPEN\b/m.test(manifest)) {
+    output.write('رفض: لا يمكن بدء BUILD قبل الموافقة الصريحة على الخطة وفتح Gate PLAN.\n');
+    return { status: 'plan-gate-closed' };
+  }
+  let planText;
+  try { planText = await fs.readFile(path.join(cwd, 'PLAN.md'), 'utf8'); }
+  catch (error) {
+    if (error.code === 'ENOENT') {
+      output.write('لا يوجد PLAN.md. شغّل PLAN أولاً.\n');
+      return { status: 'missing-plan' };
+    }
+    throw error;
+  }
+  const plan = parsePlanForBuild(planText);
+  const completedTasks = new Set();
+  const createdFiles = [];
+  const allFiles = new Set();
+  for (const task of plan.tasks) {
+    for (const dependency of task.dependencies) if (!completedTasks.has(dependency)) {
+      throw new Error('تم إيقاف BUILD: المهمة ' + task.id + ' تعتمد على المهمة ' + dependency + ' التي لم تكتمل بعد.');
+    }
+    for (const relativePath of task.files) {
+      const absolutePath = safeBuildPath(cwd, relativePath);
+      if (allFiles.has(relativePath)) throw new Error('PLAN.md يكرر مسار الملف: ' + relativePath);
+      allFiles.add(relativePath);
+      await fs.mkdir(path.dirname(absolutePath), { recursive: true });
+      try {
+        await fs.writeFile(absolutePath, renderBuildFile(relativePath, task.feature, task.id), { encoding: 'utf8', flag: 'wx' });
+        createdFiles.push(relativePath);
+      } catch (error) { if (error.code !== 'EEXIST') throw error; }
+    }
+    completedTasks.add(task.id);
+  }
+  const builtAt = new Date().toISOString();
+  const buildLog = renderBuildLog(plan.projectName, plan.tasks.length, createdFiles, builtAt);
+  await writeAtomic(path.join(cwd, 'BUILD_LOG.md'), buildLog);
+  const checksum = crypto.createHash('sha256').update(buildLog, 'utf8').digest('hex');
+  await writeAtomic(path.join(cwd, 'VIBE.md'), updateManifestAfterBuild(manifest, checksum, builtAt));
+  output.write('تم إنشاء هيكل المشروع. المرحلة التالية: VERIFY.\n');
+  return { status: 'built', taskCount: plan.tasks.length, createdFiles, builtAt, checksum };
+}
+
 async function runStart({
   argv = process.argv.slice(2),
   cwd = process.cwd(),
@@ -353,11 +476,7 @@ async function runStart({
   }
 
   if (stage === 'PLAN') return runPlan({ cwd, manifest, input, output });
-
-  if (stage === 'BUILD' && !/^\s*-\s*\*\*Gate PLAN:\*\*\s*OPEN\b/m.test(manifest)) {
-    output.write('رفض: لا يمكن بدء BUILD قبل الموافقة الصريحة على الخطة وفتح Gate PLAN.\n');
-    return { status: 'plan-gate-closed', stage };
-  }
+  if (stage === 'BUILD') return runBuild({ cwd, manifest, output });
 
   if (stage !== 'DEFINE') {
     output.write('أنت الآن في مرحلة ' + stage + '. مرحلة DEFINE مغلقة. تنفيذ المراحل التالية سيأتي في خطوة لاحقة.\n');
@@ -451,6 +570,12 @@ module.exports = {
   buildPlanTasks,
   renderPlan,
   updateManifestAfterPlanApproval,
+  parsePlanForBuild,
+  safeBuildPath,
+  renderBuildFile,
+  updateManifestAfterBuild,
+  renderBuildLog,
+  runBuild,
   runPlan,
   runStart
 };
