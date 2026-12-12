@@ -187,6 +187,140 @@ function updateManifestAfterApproval(manifest, checksum, approvedAt) {
   return updated;
 }
 
+function parseSpecForPlan(specText) {
+  const nameMatch = specText.match(/^\s*-\s*\*\*(?:الاسم|اسم المشروع):\*\*\s*(.*?)\s*$/m);
+  const heading = specText.match(/^##\s*\d*[.)]?\s*أهم ثلاث ميزات\s*$/m) ||
+    specText.match(/^##\s*أهم ثلاث ميزات\s*$/m);
+  if (!nameMatch || !heading) throw new Error('تعذر استخراج اسم المشروع أو الميزات الثلاث من SPEC.md.');
+  const start = specText.indexOf(heading[0]) + heading[0].length;
+  const remainder = specText.slice(start);
+  const nextHeading = remainder.search(/^##\s+/m);
+  const section = nextHeading < 0 ? remainder : remainder.slice(0, nextHeading);
+  const features = [...section.matchAll(/^\s*\d+[.)]\s+(.+?)\s*$/gm)].map(match => match[1].trim());
+  if (features.length !== 3 || features.some(feature => !feature)) {
+    throw new Error('يجب أن يحتوي SPEC.md على ثلاث ميزات مرقمة بالضبط قبل بدء PLAN.');
+  }
+  const status = specText.match(/^\s*-\s*\*\*الحالة:\*\*\s*(.*?)\s*$/m);
+  if (status && !/^APPROVED\b/i.test(status[1])) throw new Error('يجب اعتماد SPEC.md في DEFINE قبل إنشاء PLAN.');
+  return { projectName: nameMatch[1].trim(), features };
+}
+
+function buildPlanTasks(features) {
+  const tasks = [];
+  features.forEach((feature, index) => {
+    const n = String(index + 1).padStart(2, '0');
+    const base = 'src/features/feature-' + n;
+    const group = index + 1;
+    tasks.push({ phase: 1, feature, title: 'تعريف أنواع البيانات والعقود الأساسية لميزة "' + feature + '"',
+      files: [base + '/feature-' + n + '.types.ts', base + '/feature-' + n + '.types.test.ts'], dependsOn: [] });
+    tasks.push({ phase: 2, feature, title: 'إنشاء واجهة المستخدم ومكونات التفاعل لميزة "' + feature + '"',
+      files: [base + '/feature-' + n + '.page.tsx', base + '/components/feature-' + n + '.form.tsx', base + '/components/feature-' + n + '.list.tsx'], dependsOn: [group] });
+    tasks.push({ phase: 3, feature, title: 'إنشاء خدمة وواجهة API والتحقق من مدخلات ميزة "' + feature + '"',
+      files: [base + '/feature-' + n + '.service.ts', 'src/app/api/feature-' + n + '/route.ts', base + '/feature-' + n + '.service.test.ts'], dependsOn: [group, group + 3] });
+  });
+  return [...tasks.filter(task => task.phase === 1), ...tasks.filter(task => task.phase === 2), ...tasks.filter(task => task.phase === 3)];
+}
+
+function renderPlan(plan) {
+  const lines = ['# PLAN.md — Implementation Plan', '',
+    '- **اسم المشروع:** ' + plan.projectName,
+    '- **المراجعة:** ' + plan.revision,
+    '- **الحالة:** ' + plan.status, '',
+    '## ترتيب التنفيذ والمهام', '',
+    'ترتيب التنفيذ: العقود والأنواع الأساسية أولاً، ثم واجهات المستخدم، ثم الخدمات وواجهات API.',
+    'كل مهمة تذكر الملفات المتوقع إنشاؤها والمهام التي تعتمد عليها.', ''];
+  plan.tasks.forEach((task, index) => {
+    const number = index + 1;
+    const dependencies = task.dependsOn.length
+      ? task.dependsOn.map(dep => 'المهمة رقم ' + dep).join('، ')
+      : 'لا توجد؛ مهمة مستقلة ويمكن البدء بها أولاً';
+    lines.push(number + '. **' + task.title + '**',
+      '   - الميزة: ' + task.feature,
+      '   - الملفات التي ستُنشأ:',
+      ...task.files.map(file => '     - ' + String.fromCharCode(96) + file + String.fromCharCode(96)),
+      '   - الاعتماديات: ' + dependencies, '');
+  });
+  if (plan.changeRequests.length) {
+    lines.push('## تعديلات المستخدم على الخطة', '');
+    plan.changeRequests.forEach((request, index) => lines.push((index + 1) + '. ' + request));
+    lines.push('');
+  }
+  lines.push('## حالة الموافقة', plan.status === 'APPROVED'
+    ? 'تمت الموافقة على هذه الخطة من المستخدم.' : 'بانتظار موافقة المستخدم على هذه الخطة.', '');
+  return lines.join('\n');
+}
+
+function updateManifestAfterPlanApproval(manifest, checksum, approvedAt) {
+  const stagePattern = /^(\s*-\s*\*\*المرحلة الحالية:\*\*\s*)PLAN\s*$/m;
+  if (!stagePattern.test(manifest)) throw new Error('تعذر تحديث المرحلة: لم يتم العثور على PLAN في VIBE.md.');
+  let updated = manifest.replace(stagePattern, '$1BUILD');
+  const gateLine = '- **Gate PLAN:** OPEN - تمت الموافقة على الخطة (SHA-256: ' + checksum + ')';
+  const gatePattern = /^\s*-\s*\*\*Gate PLAN:\*\*.*$/m;
+  if (gatePattern.test(updated)) updated = updated.replace(gatePattern, gateLine);
+  else updated = updated.trimEnd() + '\n' + gateLine + '\n';
+  const approvalLine = '- **اعتماد PLAN:** ' + approvedAt;
+  const approvalPattern = /^\s*-\s*\*\*اعتماد PLAN:\*\*.*$/m;
+  if (approvalPattern.test(updated)) updated = updated.replace(approvalPattern, approvalLine);
+  else updated = updated.trimEnd() + '\n' + approvalLine + '\n';
+  return updated;
+}
+
+async function runPlan({ cwd, manifest, input, output }) {
+  let specText;
+  try { specText = await fs.readFile(path.join(cwd, 'SPEC.md'), 'utf8'); }
+  catch (error) {
+    if (error.code === 'ENOENT') {
+      output.write('لا يوجد SPEC.md. شغّل DEFINE أولاً.\n');
+      return { status: 'missing-spec' };
+    }
+    throw error;
+  }
+  if (!/^\s*-\s*\*\*Gate DEFINE:\*\*\s*OPEN\b/m.test(manifest)) {
+    output.write('رفض: يجب فتح Gate DEFINE بالموافقة على Spec قبل إنشاء PLAN.\n');
+    return { status: 'define-gate-closed' };
+  }
+  const parsed = parseSpecForPlan(specText);
+  const plan = { projectName: parsed.projectName, tasks: buildPlanTasks(parsed.features),
+    revision: 1, status: 'DRAFT — بانتظار موافقة المستخدم', changeRequests: [] };
+  const planPath = path.join(cwd, 'PLAN.md');
+  const session = await createPromptSession(input, output);
+  try {
+    while (true) {
+      const rendered = renderPlan(plan);
+      await writeAtomic(planPath, rendered);
+      output.write('\n----- PLAN.md -----\n' + rendered + '----- END PLAN.md -----\n');
+      const decision = await session.ask('هل توافق على الخطة؟ اكتب نعم / لا', true);
+      if (decision === null) {
+        output.write('لم تتم الموافقة على الخطة. بقي المشروع في PLAN ولم يُفتح Gate PLAN.\n');
+        return { status: 'approval-pending', revision: plan.revision };
+      }
+      const normalized = decision.trim().toLowerCase();
+      if (['نعم', 'yes', 'y'].includes(normalized)) {
+        plan.status = 'APPROVED';
+        const approvedPlan = renderPlan(plan);
+        await writeAtomic(planPath, approvedPlan);
+        const checksum = crypto.createHash('sha256').update(approvedPlan, 'utf8').digest('hex');
+        const updated = updateManifestAfterPlanApproval(manifest, checksum, new Date().toISOString());
+        await writeAtomic(path.join(cwd, 'VIBE.md'), updated);
+        output.write('تمت الموافقة على الخطة. المرحلة التالية: BUILD.\n');
+        return { status: 'approved', revision: plan.revision, checksum };
+      }
+      if (['لا', 'no', 'n'].includes(normalized)) {
+        const change = await session.ask('ماذا تريد أن تغيّر؟', true);
+        if (change === null || !change.trim()) {
+          output.write('لم يُسجل تعديل؛ بقي المشروع في PLAN ولم يُفتح Gate PLAN.\n');
+          return { status: 'approval-pending', revision: plan.revision };
+        }
+        plan.changeRequests.push(change.trim());
+        plan.revision += 1;
+        plan.status = 'DRAFT — بانتظار موافقة المستخدم';
+        continue;
+      }
+      output.write('إجابة غير صالحة. اكتب نعم أو لا.\n');
+    }
+  } finally { session.close(); }
+}
+
 async function runStart({
   argv = process.argv.slice(2),
   cwd = process.cwd(),
@@ -218,11 +352,15 @@ async function runStart({
     return { status: 'invalid-manifest' };
   }
 
+  if (stage === 'PLAN') return runPlan({ cwd, manifest, input, output });
+
+  if (stage === 'BUILD' && !/^\s*-\s*\*\*Gate PLAN:\*\*\s*OPEN\b/m.test(manifest)) {
+    output.write('رفض: لا يمكن بدء BUILD قبل الموافقة الصريحة على الخطة وفتح Gate PLAN.\n');
+    return { status: 'plan-gate-closed', stage };
+  }
+
   if (stage !== 'DEFINE') {
     output.write('أنت الآن في مرحلة ' + stage + '. مرحلة DEFINE مغلقة. تنفيذ المراحل التالية سيأتي في خطوة لاحقة.\n');
-    if (stage === 'BUILD' && !/^\s*-\s*\*\*Gate DEFINE:\*\*\s*OPEN\b/m.test(manifest)) {
-      output.write('رفض: لا يمكن بدء BUILD قبل الموافقة الصريحة على Spec وفتح Gate DEFINE.\n');
-    }
     return { status: 'blocked', stage };
   }
 
@@ -309,5 +447,10 @@ module.exports = {
   applyChangeRequest,
   renderSpec,
   updateManifestAfterApproval,
+  parseSpecForPlan,
+  buildPlanTasks,
+  renderPlan,
+  updateManifestAfterPlanApproval,
+  runPlan,
   runStart
 };
