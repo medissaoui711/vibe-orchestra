@@ -75,13 +75,13 @@ jobs:
           check_file test-project/.vibe/skills/agent-skills/spec-driven-development/SKILL.md
 
           if [[ -f test-project/VIBE.md ]]; then
-            if grep -q 'المرحلة الحالية:** DEFINE' test-project/VIBE.md; then
+            if grep -Fq 'المرحلة الحالية:** DEFINE' test-project/VIBE.md; then
               echo "PASS manifest stage: DEFINE"
             else
               echo "FAIL manifest stage is not DEFINE"
               failures=$((failures + 1))
             fi
-            if grep -q 'نسخة Vendor:** v1' test-project/VIBE.md; then
+            if grep -Fq 'نسخة Vendor:** v1' test-project/VIBE.md; then
               echo "PASS manifest Vendor version: v1"
             else
               echo "FAIL manifest Vendor version is not v1"
