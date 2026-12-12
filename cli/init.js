@@ -84,12 +84,14 @@ async function fetchVendorIndex(registry, fetchImpl = globalThis.fetch) {
   const metadata = await requestJson(apiRoot, fetchImpl);
 
   let tree;
+  let resolvedRef = vendor.version;
   try {
     // Resolve the declared version first. Fall back only if v1 is not a Git ref.
     tree = await requestJson(apiRoot + '/git/trees/' +
       encodeURIComponent(vendor.version) + '?recursive=1', fetchImpl);
   } catch (error) {
     if (error.status !== 404) throw error;
+    resolvedRef = metadata.default_branch;
     tree = await requestJson(apiRoot + '/git/trees/' +
       encodeURIComponent(metadata.default_branch) + '?recursive=1', fetchImpl);
   }
@@ -115,7 +117,8 @@ async function fetchVendorIndex(registry, fetchImpl = globalThis.fetch) {
     templates,
     skills,
     repository: vendor.repository,
-    version: vendor.version
+    version: vendor.version,
+    resolvedRef
   };
 }
 
@@ -230,6 +233,10 @@ async function runInit({
     );
     const registry = JSON.parse(registryContent);
     const vendor = await fetchVendorIndex(registry, fetchImpl);
+    if (vendor.resolvedRef !== vendor.version) {
+      output.write('تنبيه: لم يُعثر على Git ref للنسخة ' + vendor.version +
+        '؛ ستُقرأ قوائم Vendor من الفرع ' + vendor.resolvedRef + '.\\n');
+    }
 
     // Exactly three interactive questions. Without an argument, Q1 collects
     // the project name alongside its required project type.
