@@ -337,7 +337,7 @@ jobs:
             const log = fs.readFileSync(logPath, 'utf8');
             const tick = String.fromCharCode(96);
             const line = '- ' + tick + file + tick;
-            fs.writeFileSync(logPath, log.replace(line, line + '\\n' + line));
+            fs.writeFileSync(logPath, log.replace(line, line + '\n' + line));
             refreshBuildHash(dir);
             assertFailClosed(dir, 'duplicate path in BUILD_LOG', 'مسار مكرر في BUILD_LOG: ' + file);
             writeCase('04-duplicate-build-log-path', dir);
@@ -352,7 +352,7 @@ jobs:
             const tick = String.fromCharCode(96);
             const line = '     - ' + tick + file + tick;
             if (!plan.includes(line)) throw new Error('Planned file entry not found for duplicate-path test.');
-            fs.writeFileSync(planPath, plan.replace(line, line + '\\n' + line));
+            fs.writeFileSync(planPath, plan.replace(line, line + '\n' + line));
             assertFailClosed(dir, 'duplicate path in PLAN', 'مسار مكرر في PLAN: ' + file);
             writeCase('05-duplicate-plan-path', dir);
           }
