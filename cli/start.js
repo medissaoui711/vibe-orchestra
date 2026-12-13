@@ -415,6 +415,14 @@ async function runBuild({ cwd, manifest, output }) {
     output.write('رفض: لا يمكن بدء BUILD قبل الموافقة الصريحة على الخطة وفتح Gate PLAN.\n');
     return { status: 'plan-gate-closed' };
   }
+  const expectedPlanHash = extractPlanHash(manifest);
+  const actualPlanHash = sha256Text(planText);
+  if (!expectedPlanHash || expectedPlanHash !== actualPlanHash) {
+    const reason = expectedPlanHash ? 'SHA-256 غير مطابق للبصمة المعتمدة.' : 'بصمة SHA-256 المعتمدة مفقودة أو غير صالحة.';
+    await writeAtomic(path.join(cwd, 'VIBE.md'), updateManifestAfterPlanIntegrityFailure(manifest, reason));
+    output.write('رفض BUILD: سلامة PLAN.md غير مثبتة؛ تم إغلاق Gate PLAN ولم تُنشأ ملفات أو BUILD_LOG. ' + reason + '\n');
+    return { status: 'plan-integrity-failed', expectedPlanHash, actualPlanHash };
+  }
   const plan = parsePlanForBuild(planText);
   const completedTasks = new Set();
   const createdFiles = [];
@@ -438,7 +446,7 @@ async function runBuild({ cwd, manifest, output }) {
   const builtAt = new Date().toISOString();
   const buildLog = renderBuildLog(plan.projectName, plan.tasks.length, [...allFiles], builtAt);
   await writeAtomic(path.join(cwd, 'BUILD_LOG.md'), buildLog);
-  const checksum = crypto.createHash('sha256').update(buildLog, 'utf8').digest('hex');
+  const checksum = sha256Text(buildLog);
   await writeAtomic(path.join(cwd, 'VIBE.md'), updateManifestAfterBuild(manifest, checksum, builtAt));
   output.write('تم إنشاء هيكل المشروع. المرحلة التالية: VERIFY.\n');
   return { status: 'built', taskCount: plan.tasks.length, createdFiles, builtAt, checksum };
@@ -463,6 +471,22 @@ function parseBuildLog(buildLogText) {
 function extractBuildLogHash(manifest) {
   const match = manifest.match(/^\s*-\s*\*\*Gate BUILD:\*\*.*?SHA-256:\s*([a-f0-9]{64})\s*\)/mi);
   return match ? match[1].toLowerCase() : '';
+}
+
+function extractPlanHash(manifest) {
+  const match = manifest.match(/^\s*-\s*\*\*Gate PLAN:\*\*.*?SHA-256:\s*([a-f0-9]{64})\s*\)/mi);
+  return match ? match[1].toLowerCase() : '';
+}
+
+function sha256Text(content) {
+  return crypto.createHash('sha256').update(content, 'utf8').digest('hex');
+}
+
+function updateManifestAfterPlanIntegrityFailure(manifest, reason) {
+  const gateLine = '- **Gate PLAN:** CLOSED - فشل التحقق من سلامة PLAN.md: ' + reason;
+  const gatePattern = /^\s*-\s*\*\*Gate PLAN:\*\*.*$/m;
+  if (gatePattern.test(manifest)) return manifest.replace(gatePattern, gateLine);
+  return manifest.trimEnd() + '\n' + gateLine + '\n';
 }
 
 function safeVerifyPath(cwd, relativePath) {
@@ -518,6 +542,9 @@ function renderVerifyReport(report) {
     '- **المسارات غير الآمنة أو غير القابلة للحل:** ' + report.unsafePaths.length,
     '- **أخطاء Structural Delimiter Check:** ' + report.delimiterErrors.length,
     '- **عدد TODO المتبقية:** ' + report.todoCount,
+    '- **تطابق SHA-256 لـ PLAN:** ' + (report.planHashValid ? 'نعم' : 'لا'),
+    '- **SHA-256 الحالي لـ PLAN:** ' + (report.actualPlanHash || 'غير متاح'),
+    '- **SHA-256 المعتمد لـ PLAN:** ' + (report.expectedPlanHash || 'غير موجود/غير صالح'),
     '- **تطابق SHA-256 لـ BUILD_LOG:** ' + (report.buildLogHashValid ? 'نعم' : 'لا'), '',
     '## اختلاف PLAN.md و BUILD_LOG.md', '',
     ...(report.planFilesMissingFromBuildLog.length ? report.planFilesMissingFromBuildLog.map(file => '- مفقود من BUILD_LOG: ' + file) : ['- لا توجد ملفات متوقعة مفقودة من BUILD_LOG.']),
@@ -525,6 +552,7 @@ function renderVerifyReport(report) {
     ...(report.duplicatePlanFiles.length ? report.duplicatePlanFiles.map(file => '- مسار مكرر في PLAN: ' + file) : ['- لا توجد مسارات مكررة في PLAN.']),
     ...(report.duplicateBuildLogFiles.length ? report.duplicateBuildLogFiles.map(file => '- مسار مكرر في BUILD_LOG: ' + file) : ['- لا توجد مسارات مكررة في BUILD_LOG.']),
     ...(report.projectNameMismatch ? ['- اسم المشروع في BUILD_LOG لا يطابق PLAN.'] : []),
+    ...(report.planHashValid ? [] : ['- PLAN.md عُدّل بعد الموافقة أو أن SHA-256 المعتمد في Gate PLAN مفقود/غير صالح.']),
     ...(report.buildLogHashValid ? [] : ['- BUILD_LOG.md عُدّل بعد BUILD أو أن SHA-256 المسجل مفقود/غير صالح.']), '',
     '## الملفات المفقودة', '',
     ...(report.missingFiles.length ? report.missingFiles.map(file => '- ' + file) : ['- لا توجد ملفات مفقودة.']), '',
@@ -569,7 +597,7 @@ async function runVerify({ cwd, manifest, output }) {
     existingFiles: [], missingFiles: [], emptyFiles: [], unsafePaths: [], delimiterErrors: [],
     todoCount: 0, planFilesMissingFromBuildLog: [], buildLogFilesNotInPlan: [],
     duplicatePlanFiles: [], duplicateBuildLogFiles: [], projectNameMismatch: false,
-    buildLogHashValid: false, preflightErrors: [reason], result: 'FAIL'
+    buildLogHashValid: false, planHashValid: false, expectedPlanHash: '', actualPlanHash: '', preflightErrors: [reason], result: 'FAIL'
   });
   const persist = async (report) => {
     report.result = 'FAIL';
@@ -595,9 +623,17 @@ async function runVerify({ cwd, manifest, output }) {
     }
     throw error;
   }
+  const expectedPlanHash = extractPlanHash(manifest);
+  const actualPlanHash = sha256Text(planText);
+  const planHashValid = Boolean(expectedPlanHash) && expectedPlanHash === actualPlanHash;
   if (!/^\s*-\s*\*\*Gate BUILD:\*\*\s*OPEN\b/m.test(manifest)) {
     output.write('رفض: لا يمكن بدء VERIFY قبل اكتمال BUILD وفتح Gate BUILD.\n');
-    return persist(emptyReport('Gate BUILD مغلق أو غير موجود.'));
+    return persist({ ...emptyReport('Gate BUILD مغلق أو غير موجود.'), planHashValid, expectedPlanHash, actualPlanHash });
+  }
+  if (!planHashValid) {
+    const reason = expectedPlanHash ? 'PLAN.md عُدّل بعد الموافقة؛ SHA-256 الحالي لا يطابق Gate PLAN.' : 'بصمة SHA-256 المعتمدة للخطة مفقودة أو غير صالحة في Gate PLAN.';
+    output.write('VERIFY FAIL: ' + reason + '\n');
+    return persist({ ...emptyReport(reason), planHashValid: false, expectedPlanHash, actualPlanHash });
   }
 
   let plan;
@@ -606,7 +642,7 @@ async function runVerify({ cwd, manifest, output }) {
     plan = parsePlanForBuild(planText);
     buildLog = parseBuildLog(buildLogText);
   } catch (error) {
-    return persist(emptyReport(error.message));
+    return persist({ ...emptyReport(error.message), planHashValid, expectedPlanHash, actualPlanHash });
   }
 
   const expectedFiles = plan.tasks.flatMap(task => task.files);
@@ -619,7 +655,7 @@ async function runVerify({ cwd, manifest, output }) {
   const planName = plan.projectName;
   const projectNameMismatch = buildLog.projectName !== planName;
   const expectedBuildLogHash = extractBuildLogHash(manifest);
-  const actualBuildLogHash = crypto.createHash('sha256').update(buildLogText, 'utf8').digest('hex');
+  const actualBuildLogHash = sha256Text(buildLogText);
   const buildLogHashValid = Boolean(expectedBuildLogHash) && expectedBuildLogHash === actualBuildLogHash;
 
   const existingFiles = [];
@@ -679,6 +715,7 @@ async function runVerify({ cwd, manifest, output }) {
     duplicateBuildLogFiles.length === 0 &&
     !projectNameMismatch &&
     buildLogHashValid &&
+    planHashValid &&
     missingFiles.length === 0 &&
     emptyFiles.length === 0 &&
     unsafePaths.length === 0 &&
@@ -688,6 +725,7 @@ async function runVerify({ cwd, manifest, output }) {
     totalFiles: expectedFiles.length, existingFiles, missingFiles, emptyFiles, unsafePaths,
     delimiterErrors, todoCount, planFilesMissingFromBuildLog, buildLogFilesNotInPlan,
     duplicatePlanFiles, duplicateBuildLogFiles, projectNameMismatch, buildLogHashValid,
+    planHashValid, expectedPlanHash, actualPlanHash,
     result: passed ? 'PASS' : 'FAIL'
   };
   const reportText = renderVerifyReport(report);
@@ -835,6 +873,9 @@ module.exports = {
   safeVerifyPath,
   resolveSafeVerifyPath,
   extractBuildLogHash,
+  extractPlanHash,
+  sha256Text,
+  updateManifestAfterPlanIntegrityFailure,
   inspectVerifyFile,
   renderVerifyReport,
   updateManifestAfterVerify,
