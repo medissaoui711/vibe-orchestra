@@ -26,15 +26,15 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Validate CLI syntax and BUILD parser
+      - name: Validate CLI syntax and VERIFY parser
         shell: bash
         run: |
           set -euo pipefail
           node --check cli/start.js
           node - <<'NODE'
           const cli = require('./cli/start.js');
-          for (const name of ['parsePlanForBuild', 'renderBuildFile', 'runBuild']) {
-            if (typeof cli[name] !== 'function') throw new Error('Missing exported BUILD function: ' + name);
+          for (const name of ['parseBuildLog', 'inspectVerifyFile', 'runVerify']) {
+            if (typeof cli[name] !== 'function') throw new Error('Missing exported VERIFY function: ' + name);
           }
           console.log('PASS: BUILD functions are exported and CLI syntax is valid.');
           NODE
@@ -98,7 +98,7 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/build-approved/build-approved"
           verify_output="$(node "$GITHUB_WORKSPACE/cli/start.js" start)"
-          printf '%s\\n' "$verify_output"
+          printf '%s\n' "$verify_output"
           grep -Fq 'VERIFY PASS. المرحلة التالية: REVIEW.' <<< "$verify_output"
           test -s VERIFY_REPORT.md
           grep -Fq '**PASS**' VERIFY_REPORT.md
@@ -116,15 +116,15 @@ jobs:
           ROOT="$RUNNER_TEMP/verify-failed"
           mkdir -p "$ROOT"
           cd "$ROOT"
-          printf '%s\\n' 'Dashboard' '2' '6,7' | node "$GITHUB_WORKSPACE/cli/init.js" init verify-failed
+          printf '%s\n' 'Dashboard' '2' '6,7' | node "$GITHUB_WORKSPACE/cli/init.js" init verify-failed
           cd verify-failed
 
-          printf '%s\\n' \\
-            'منصة لإدارة المتاجر والمنتجات عبر لوحة تحكم موحدة.' \\
-            'أصحاب المتاجر ومديرو العمليات.' \\
-            'إدارة المنتجات، متابعة الطلبات، تقارير المبيعات' \\
+          printf '%s\n' \
+            'منصة لإدارة المتاجر والمنتجات عبر لوحة تحكم موحدة.' \
+            'أصحاب المتاجر ومديرو العمليات.' \
+            'إدارة المنتجات، متابعة الطلبات، تقارير المبيعات' \
             'نعم' | node "$GITHUB_WORKSPACE/cli/start.js" start
-          printf '%s\\n' 'نعم' | node "$GITHUB_WORKSPACE/cli/start.js" start
+          printf '%s\n' 'نعم' | node "$GITHUB_WORKSPACE/cli/start.js" start
           node "$GITHUB_WORKSPACE/cli/start.js" start
           grep -Fq 'المرحلة الحالية:** VERIFY' VIBE.md
           grep -Fq 'Gate BUILD:** OPEN' VIBE.md
@@ -132,7 +132,7 @@ jobs:
           removed_file="$(node - <<'NODE'
           const fs = require('node:fs');
           const text = fs.readFileSync('BUILD_LOG.md', 'utf8');
-          const line = text.split(/\\r?\\n/).find(value => /^\\s*-\\s*`[^\`]+`\\s*$/.test(value));
+          const line = text.split(/\r?\n/).find(value => /^\s*-\s*`[^`]+`\s*$/.test(value));
           if (!line) throw new Error('No logged build file found to remove.');
           const file = line.trim().slice(3, -1);
           fs.rmSync(file);
@@ -142,7 +142,7 @@ jobs:
           test ! -e "$removed_file"
 
           verify_output="$(node "$GITHUB_WORKSPACE/cli/start.js" start)"
-          printf '%s\\n' "$verify_output"
+          printf '%s\n' "$verify_output"
           grep -Fq 'VERIFY FAIL. أصلح الملفات في VERIFY_REPORT.md ثم شغّل start مرة أخرى.' <<< "$verify_output"
           test -s VERIFY_REPORT.md
           grep -Fq '**FAIL**' VERIFY_REPORT.md
@@ -207,11 +207,11 @@ jobs:
           fi
           echo 'PASS: BUILD rejected before PLAN approval; no source files or BUILD_LOG were created.'
 
-      - name: Upload BUILD evidence
+      - name: Upload VERIFY evidence
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: build-structure-test-evidence
+          name: verify-gate-test-evidence
           path: |
             ${{ runner.temp }}/build-approved/build-approved/PLAN.md
             ${{ runner.temp }}/build-approved/build-approved/BUILD_LOG.md
