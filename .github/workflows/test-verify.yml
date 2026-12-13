@@ -295,6 +295,7 @@ jobs:
             const manifestPath = path.join(dir, 'VIBE.md');
             let manifest = fs.readFileSync(manifestPath, 'utf8');
             manifest = manifest.replace(/(المرحلة الحالية:\\*\\*\\s*)REVIEW/m, '$1BUILD');
+            if (!manifest.includes('المرحلة الحالية:** BUILD')) throw new Error('Could not set BUILD stage in tamper fixture: ' + manifest.match(/المرحلة الحالية[^\\n]*/)?.[0]);
             fs.writeFileSync(manifestPath, manifest);
             const planPath = path.join(dir, 'PLAN.md');
             const planText = fs.readFileSync(planPath, 'utf8');
@@ -304,6 +305,7 @@ jobs:
             fs.rmSync(path.join(dir, 'BUILD_LOG.md'), { force: true });
             fs.appendFileSync(planPath, '\nTampered before BUILD approval check.\n');
             const result = command(startCli, ['start'], dir);
+            console.log('BUILD tamper fixture output: ' + result);
             const after = fs.readFileSync(manifestPath, 'utf8');
             if (!result.includes('رفض BUILD: سلامة PLAN.md غير مثبتة')) throw new Error('BUILD did not reject modified PLAN.');
             if (!after.includes('المرحلة الحالية:** BUILD') || !after.includes('Gate PLAN:** CLOSED')) {
