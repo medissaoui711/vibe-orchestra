@@ -8,6 +8,9 @@ on:
       - "cli/start.js"
       - "cli/init.js"
       - ".github/workflows/test-verify.yml"
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
