@@ -362,7 +362,7 @@ jobs:
             console.log('PASS: restoring the exact original PLAN without approval -> VERIFY rejected before PLAN parsing; Gate PLAN and Gate VERIFY remain CLOSED.');
             writeCase('00-plan-restored-without-reapproval', dir);
 
-            const approvalOutput = command(startCli, ['start', '--reapprove-plan'], dir, 'نعم\\n');
+            const approvalOutput = command(startCli, ['start', '--reapprove-plan'], dir, 'نعم\n');
             if (!approvalOutput.includes('تمت الموافقة على الخطة. المرحلة التالية: BUILD.') ||
                 !fs.readFileSync(path.join(dir, 'VIBE.md'), 'utf8').includes('المرحلة الحالية:** BUILD') ||
                 !fs.readFileSync(path.join(dir, 'VIBE.md'), 'utf8').includes('Gate PLAN:** OPEN')) {
