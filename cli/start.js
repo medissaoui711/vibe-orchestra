@@ -788,7 +788,8 @@ async function runStart({
       return { status: 'reapproval-not-allowed', stage };
     }
     output.write('إعادة اعتماد PLAN مطلوبة قبل استئناف BUILD وVERIFY.\n');
-    return runPlan({ cwd, manifest, input, output });
+    const planStageManifest = manifest.replace(/^(\s*-\s*\*\*المرحلة الحالية:\*\*\s*)VERIFY\s*$/m, '$1PLAN');
+    return runPlan({ cwd, manifest: planStageManifest, input, output });
   }
 
   if (stage === 'PLAN') return runPlan({ cwd, manifest, input, output });
