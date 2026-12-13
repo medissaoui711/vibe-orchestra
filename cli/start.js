@@ -550,7 +550,7 @@ function updateManifestAfterVerify(manifest, reportHash, verifiedAt, passed) {
   let updated = passed ? manifest.replace(stagePattern, '$1REVIEW') : manifest;
   const gateLine = passed
     ? '- **Gate VERIFY:** OPEN - تم التحقق من البناء (SHA-256: ' + reportHash + ')'
-    : '- **Gate VERIFY:** CLOSED - يجب إصلاح VERIFY_REPORT.md (SHA-256: ' + reportHash + ')';
+    : '- **Gate VERIFY:** CLOSED - يجب إصلاح الملفات المذكورة في VERIFY_REPORT.md (SHA-256: ' + reportHash + ')';
   const gatePattern = /^\s*-\s*\*\*Gate VERIFY:\*\*.*$/m;
   if (gatePattern.test(updated)) updated = updated.replace(gatePattern, gateLine);
   else updated = updated.trimEnd() + '\n' + gateLine + '\n';
