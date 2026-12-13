@@ -535,6 +535,7 @@ function renderVerifyReport(report) {
     '## Structural Delimiter Check', '',
     'هذا فحص بنيوي بسيط لعدد المحددات { } و ( ). ليس JavaScript/TypeScript Syntax Validation ولا يحلل القواعد أو AST أو النصوص المقتبسة والتعليقات.',
     ...(report.delimiterErrors.length ? report.delimiterErrors.flatMap(item => ['- ' + item.file, ...item.errors.map(error => '  - ' + error)]) : ['- لا توجد أخطاء في توازن المحددات.']),
+    ...(report.preflightErrors?.length ? ['', '## أخطاء التحقق الأولية', '', ...report.preflightErrors.map(error => '- ' + error)] : []),
     '', '## النتيجة النهائية', '', '**' + report.result + '**', '',
     report.result === 'PASS'
       ? 'تم التحقق من تطابق قائمة الملفات بين PLAN وBUILD_LOG وسلامة SHA-256 ووجود الملفات وعدم وجود أخطاء في Structural Delimiter Check.'
@@ -642,7 +643,8 @@ async function runVerify({ cwd, manifest, output }) {
         unsafePaths.push({ file: relativePath, reason: error.message + '؛ لم تتم قراءة أي محتويات.' });
         continue;
       }
-      throw error;
+      unsafePaths.push({ file: relativePath, reason: 'تعذر التحقق الآمن من المسار (' + (error.code || error.message) + ')؛ لم تتم قراءة أي محتويات.' });
+      continue;
     }
     let content;
     try {
@@ -658,7 +660,8 @@ async function runVerify({ cwd, manifest, output }) {
         missingFiles.push(relativePath);
         continue;
       }
-      throw error;
+      unsafePaths.push({ file: relativePath, reason: 'تعذر فحص الملف بأمان (' + (error.code || error.message) + ').' });
+      continue;
     }
     if (Buffer.byteLength(content, 'utf8') === 0) {
       emptyFiles.push(relativePath);
