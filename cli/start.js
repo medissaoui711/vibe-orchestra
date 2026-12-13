@@ -436,7 +436,7 @@ async function runBuild({ cwd, manifest, output }) {
     completedTasks.add(task.id);
   }
   const builtAt = new Date().toISOString();
-  const buildLog = renderBuildLog(plan.projectName, plan.tasks.length, createdFiles, builtAt);
+  const buildLog = renderBuildLog(plan.projectName, plan.tasks.length, [...allFiles], builtAt);
   await writeAtomic(path.join(cwd, 'BUILD_LOG.md'), buildLog);
   const checksum = crypto.createHash('sha256').update(buildLog, 'utf8').digest('hex');
   await writeAtomic(path.join(cwd, 'VIBE.md'), updateManifestAfterBuild(manifest, checksum, builtAt));
@@ -456,18 +456,41 @@ function parseBuildLog(buildLogText) {
     const trimmed = line.trim();
     return trimmed.startsWith('- ' + tick) && trimmed.endsWith(tick) ? trimmed.slice(3, -1).trim() : '';
   }).filter(Boolean);
-  if (files.length === 0) throw new Error('لا تحتوي BUILD_LOG.md على ملفات مسجلة للتحقق.');
-  if (new Set(files).size !== files.length) throw new Error('تحتوي BUILD_LOG.md على مسارات ملفات مكررة.');
-  return { projectName: projectMatch[1].trim(), files };
+  const duplicateFiles = files.filter((file, index) => files.indexOf(file) !== index);
+  return { projectName: projectMatch[1].trim(), files, duplicateFiles };
+}
+
+function extractBuildLogHash(manifest) {
+  const match = manifest.match(/^\s*-\s*\*\*Gate BUILD:\*\*.*?SHA-256:\s*([a-f0-9]{64})\s*\)/mi);
+  return match ? match[1].toLowerCase() : '';
 }
 
 function safeVerifyPath(cwd, relativePath) {
-  if (!relativePath || path.isAbsolute(relativePath) || /^[A-Za-z]:/.test(relativePath) || relativePath.includes('\\')) throw new Error('مسار ملف غير آمن في BUILD_LOG.md: ' + relativePath);
-  if (relativePath.split('/').some(part => !part || part === '.' || part === '..')) throw new Error('مسار ملف غير آمن في BUILD_LOG.md: ' + relativePath);
+  if (!relativePath || path.isAbsolute(relativePath) || /^[A-Za-z]:/.test(relativePath) || relativePath.includes('\\')) {
+    throw new Error('مسار ملف غير آمن في BUILD_LOG.md: ' + relativePath);
+  }
+  if (relativePath.split('/').some(part => !part || part === '.' || part === '..')) {
+    throw new Error('مسار ملف غير آمن في BUILD_LOG.md: ' + relativePath);
+  }
   const absolute = path.resolve(cwd, relativePath);
-  const relative = path.relative(cwd, absolute);
-  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('مسار ملف خارج مجلد المشروع: ' + relativePath);
+  const relative = path.relative(path.resolve(cwd), absolute);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error('مسار ملف خارج مجلد المشروع: ' + relativePath);
+  }
   return absolute;
+}
+
+async function resolveSafeVerifyPath(cwd, relativePath) {
+  const absolutePath = safeVerifyPath(cwd, relativePath);
+  const projectRoot = await fs.realpath(cwd);
+  const resolvedPath = await fs.realpath(absolutePath);
+  const relativeRealPath = path.relative(projectRoot, resolvedPath);
+  if (!relativeRealPath || relativeRealPath === '..' || relativeRealPath.startsWith('..' + path.sep) || path.isAbsolute(relativeRealPath)) {
+    const error = new Error('تم رفض المسار الرمزي لأنه يشير خارج مجلد المشروع: ' + relativePath);
+    error.code = 'EOUTSIDE';
+    throw error;
+  }
+  return resolvedPath;
 }
 
 function inspectVerifyFile(content) {
@@ -486,29 +509,38 @@ function renderVerifyReport(report) {
     '# VERIFY_REPORT.md — Build Verification Report', '',
     '- **اسم المشروع:** ' + report.projectName,
     '- **تاريخ التحقق:** ' + report.verifiedAt,
+    '- **عدد الملفات المتوقعة في PLAN:** ' + report.expectedFiles.length,
+    '- **عدد المسارات المسجلة في BUILD_LOG:** ' + report.buildLogFiles.length,
     '- **عدد الملفات المتحقق منها:** ' + report.totalFiles,
     '- **الملفات الموجودة:** ' + report.existingFiles.length,
     '- **الملفات المفقودة:** ' + report.missingFiles.length,
     '- **الملفات الفارغة:** ' + report.emptyFiles.length,
-    '- **الملفات ذات أخطاء الصياغة:** ' + report.syntaxErrors.length,
-    '- **عدد TODO المتبقية:** ' + report.todoCount, '',
+    '- **المسارات غير الآمنة أو غير القابلة للحل:** ' + report.unsafePaths.length,
+    '- **أخطاء Structural Delimiter Check:** ' + report.delimiterErrors.length,
+    '- **عدد TODO المتبقية:** ' + report.todoCount,
+    '- **تطابق SHA-256 لـ BUILD_LOG:** ' + (report.buildLogHashValid ? 'نعم' : 'لا'), '',
+    '## اختلاف PLAN.md و BUILD_LOG.md', '',
+    ...(report.planFilesMissingFromBuildLog.length ? report.planFilesMissingFromBuildLog.map(file => '- مفقود من BUILD_LOG: ' + file) : ['- لا توجد ملفات متوقعة مفقودة من BUILD_LOG.']),
+    ...(report.buildLogFilesNotInPlan.length ? report.buildLogFilesNotInPlan.map(file => '- غير موجود في PLAN: ' + file) : ['- لا توجد ملفات إضافية في BUILD_LOG.']),
+    ...(report.duplicatePlanFiles.length ? report.duplicatePlanFiles.map(file => '- مسار مكرر في PLAN: ' + file) : ['- لا توجد مسارات مكررة في PLAN.']),
+    ...(report.duplicateBuildLogFiles.length ? report.duplicateBuildLogFiles.map(file => '- مسار مكرر في BUILD_LOG: ' + file) : ['- لا توجد مسارات مكررة في BUILD_LOG.']),
+    ...(report.projectNameMismatch ? ['- اسم المشروع في BUILD_LOG لا يطابق PLAN.'] : []),
+    ...(report.buildLogHashValid ? [] : ['- BUILD_LOG.md عُدّل بعد BUILD أو أن SHA-256 المسجل مفقود/غير صالح.']), '',
     '## الملفات المفقودة', '',
     ...(report.missingFiles.length ? report.missingFiles.map(file => '- ' + file) : ['- لا توجد ملفات مفقودة.']), '',
     '## الملفات الفارغة', '',
     ...(report.emptyFiles.length ? report.emptyFiles.map(file => '- ' + file) : ['- لا توجد ملفات فارغة.']), '',
-    '## الملفات التي تحتوي على أخطاء صياغة', ''
+    '## المسارات غير الآمنة أو غير القابلة للحل', '',
+    ...(report.unsafePaths.length ? report.unsafePaths.map(item => '- ' + item.file + ': ' + item.reason) : ['- لا توجد مسارات غير آمنة.']), '',
+    '## Structural Delimiter Check', '',
+    'هذا فحص بنيوي بسيط لعدد المحددات { } و ( ). ليس JavaScript/TypeScript Syntax Validation ولا يحلل القواعد أو AST أو النصوص المقتبسة والتعليقات.',
+    ...(report.delimiterErrors.length ? report.delimiterErrors.flatMap(item => ['- ' + item.file, ...item.errors.map(error => '  - ' + error)]) : ['- لا توجد أخطاء في توازن المحددات.']),
+    '', '## النتيجة النهائية', '', '**' + report.result + '**', '',
+    report.result === 'PASS'
+      ? 'تم التحقق من تطابق قائمة الملفات بين PLAN وBUILD_LOG وسلامة SHA-256 ووجود الملفات وعدم وجود أخطاء في Structural Delimiter Check.'
+      : 'يجب معالجة كل اختلاف أو مسار غير آمن أو ملف مفقود/فارغ أو خطأ محددات ثم إعادة تشغيل VERIFY.',
+    ''
   ];
-  if (report.syntaxErrors.length) {
-    for (const item of report.syntaxErrors) {
-      lines.push('- ' + item.file);
-      for (const error of item.errors) lines.push('  - ' + error);
-    }
-  } else lines.push('- لا توجد أخطاء في توازن الأقواس.');
-  lines.push('', '## النتيجة النهائية', '', '**' + report.result + '**', '');
-  lines.push(report.result === 'PASS'
-    ? 'تم التحقق من وجود الملفات وعدم وجود أخطاء توازن الأقواس. هذه مراجعة بنيوية بسيطة وليست بديلاً عن اختبارات الصياغة أو التشغيل الكاملة.'
-    : 'يجب إصلاح الملفات المفقودة أو الفارغة أو ذات أخطاء توازن الأقواس ثم إعادة تشغيل VERIFY.');
-  lines.push('');
   return lines.join('\n');
 }
 
@@ -518,7 +550,7 @@ function updateManifestAfterVerify(manifest, reportHash, verifiedAt, passed) {
   let updated = passed ? manifest.replace(stagePattern, '$1REVIEW') : manifest;
   const gateLine = passed
     ? '- **Gate VERIFY:** OPEN - تم التحقق من البناء (SHA-256: ' + reportHash + ')'
-    : '- **Gate VERIFY:** CLOSED - يجب إصلاح الملفات المذكورة في VERIFY_REPORT.md (SHA-256: ' + reportHash + ')';
+    : '- **Gate VERIFY:** CLOSED - يجب إصلاح VERIFY_REPORT.md (SHA-256: ' + reportHash + ')';
   const gatePattern = /^\s*-\s*\*\*Gate VERIFY:\*\*.*$/m;
   if (gatePattern.test(updated)) updated = updated.replace(gatePattern, gateLine);
   else updated = updated.trimEnd() + '\n' + gateLine + '\n';
@@ -530,6 +562,24 @@ function updateManifestAfterVerify(manifest, reportHash, verifiedAt, passed) {
 }
 
 async function runVerify({ cwd, manifest, output }) {
+  const verifiedAt = new Date().toISOString();
+  const emptyReport = (reason) => ({
+    projectName: 'غير محدد', verifiedAt, expectedFiles: [], buildLogFiles: [], totalFiles: 0,
+    existingFiles: [], missingFiles: [], emptyFiles: [], unsafePaths: [], delimiterErrors: [],
+    todoCount: 0, planFilesMissingFromBuildLog: [], buildLogFilesNotInPlan: [],
+    duplicatePlanFiles: [], duplicateBuildLogFiles: [], projectNameMismatch: false,
+    buildLogHashValid: false, preflightErrors: [reason], result: 'FAIL'
+  });
+  const persist = async (report) => {
+    report.result = 'FAIL';
+    const reportText = renderVerifyReport(report);
+    await writeAtomic(path.join(cwd, 'VERIFY_REPORT.md'), reportText);
+    const reportHash = crypto.createHash('sha256').update(reportText, 'utf8').digest('hex');
+    await writeAtomic(path.join(cwd, 'VIBE.md'), updateManifestAfterVerify(manifest, reportHash, verifiedAt, false));
+    output.write('VERIFY FAIL. أصلح الملفات في VERIFY_REPORT.md ثم شغّل start مرة أخرى.\n');
+    return { status: 'failed', report, reportHash };
+  };
+
   let planText;
   let buildLogText;
   try {
@@ -540,33 +590,68 @@ async function runVerify({ cwd, manifest, output }) {
   } catch (error) {
     if (error.code === 'ENOENT') {
       output.write('لا يوجد PLAN أو BUILD_LOG. شغّل BUILD أولاً.\n');
-      return { status: 'missing-build-input' };
+      return persist(emptyReport('PLAN.md أو BUILD_LOG.md غير موجود.'));
     }
     throw error;
   }
   if (!/^\s*-\s*\*\*Gate BUILD:\*\*\s*OPEN\b/m.test(manifest)) {
     output.write('رفض: لا يمكن بدء VERIFY قبل اكتمال BUILD وفتح Gate BUILD.\n');
-    return { status: 'build-gate-closed' };
+    return persist(emptyReport('Gate BUILD مغلق أو غير موجود.'));
   }
-  const planName = planText.match(/^\s*-\s*\*\*اسم المشروع:\*\*\s*(.*?)\s*$/m);
-  if (!planName) throw new Error('تعذر استخراج اسم المشروع من PLAN.md.');
-  const buildLog = parseBuildLog(buildLogText);
-  const verifiedAt = new Date().toISOString();
+
+  let plan;
+  let buildLog;
+  try {
+    plan = parsePlanForBuild(planText);
+    buildLog = parseBuildLog(buildLogText);
+  } catch (error) {
+    return persist(emptyReport(error.message));
+  }
+
+  const expectedFiles = plan.tasks.flatMap(task => task.files);
+  const duplicatePlanFiles = expectedFiles.filter((file, index) => expectedFiles.indexOf(file) !== index);
+  const duplicateBuildLogFiles = buildLog.duplicateFiles;
+  const expectedSet = new Set(expectedFiles);
+  const buildLogSet = new Set(buildLog.files);
+  const planFilesMissingFromBuildLog = expectedFiles.filter(file => !buildLogSet.has(file));
+  const buildLogFilesNotInPlan = buildLog.files.filter(file => !expectedSet.has(file));
+  const planName = plan.projectName;
+  const projectNameMismatch = buildLog.projectName !== planName;
+  const expectedBuildLogHash = extractBuildLogHash(manifest);
+  const actualBuildLogHash = crypto.createHash('sha256').update(buildLogText, 'utf8').digest('hex');
+  const buildLogHashValid = Boolean(expectedBuildLogHash) && expectedBuildLogHash === actualBuildLogHash;
+
   const existingFiles = [];
   const missingFiles = [];
   const emptyFiles = [];
-  const syntaxErrors = [];
+  const unsafePaths = [];
+  const delimiterErrors = [];
   let todoCount = 0;
-  for (const relativePath of buildLog.files) {
-    const absolutePath = safeVerifyPath(cwd, relativePath);
+
+  for (const relativePath of expectedFiles) {
+    let resolvedPath;
+    try {
+      resolvedPath = await resolveSafeVerifyPath(cwd, relativePath);
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
+        missingFiles.push(relativePath);
+        unsafePaths.push({ file: relativePath, reason: 'تعذر fs.realpath: الملف/الرابط مفقود أو الرابط الرمزي مكسور؛ لم تتم قراءة أي محتويات.' });
+        continue;
+      }
+      if (error.code === 'EOUTSIDE') {
+        unsafePaths.push({ file: relativePath, reason: error.message + '؛ لم تتم قراءة أي محتويات.' });
+        continue;
+      }
+      throw error;
+    }
     let content;
     try {
-      const stat = await fs.stat(absolutePath);
+      const stat = await fs.stat(resolvedPath);
       if (!stat.isFile()) {
         missingFiles.push(relativePath);
         continue;
       }
-      content = await fs.readFile(absolutePath, 'utf8');
+      content = await fs.readFile(resolvedPath, 'utf8');
       existingFiles.push(relativePath);
     } catch (error) {
       if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
@@ -581,13 +666,26 @@ async function runVerify({ cwd, manifest, output }) {
     }
     const inspection = inspectVerifyFile(content);
     todoCount += inspection.todoCount;
-    if (inspection.errors.length) syntaxErrors.push({ file: relativePath, errors: inspection.errors });
+    if (inspection.errors.length) delimiterErrors.push({ file: relativePath, errors: inspection.errors });
   }
-  const passed = missingFiles.length === 0 && emptyFiles.length === 0 && syntaxErrors.length === 0;
+
+  const passed =
+    planFilesMissingFromBuildLog.length === 0 &&
+    buildLogFilesNotInPlan.length === 0 &&
+    duplicatePlanFiles.length === 0 &&
+    duplicateBuildLogFiles.length === 0 &&
+    !projectNameMismatch &&
+    buildLogHashValid &&
+    missingFiles.length === 0 &&
+    emptyFiles.length === 0 &&
+    unsafePaths.length === 0 &&
+    delimiterErrors.length === 0;
   const report = {
-    projectName: planName[1].trim() || buildLog.projectName,
-    verifiedAt, totalFiles: buildLog.files.length, existingFiles, missingFiles,
-    emptyFiles, syntaxErrors, todoCount, result: passed ? 'PASS' : 'FAIL'
+    projectName: planName, verifiedAt, expectedFiles, buildLogFiles: buildLog.files,
+    totalFiles: expectedFiles.length, existingFiles, missingFiles, emptyFiles, unsafePaths,
+    delimiterErrors, todoCount, planFilesMissingFromBuildLog, buildLogFilesNotInPlan,
+    duplicatePlanFiles, duplicateBuildLogFiles, projectNameMismatch, buildLogHashValid,
+    result: passed ? 'PASS' : 'FAIL'
   };
   const reportText = renderVerifyReport(report);
   await writeAtomic(path.join(cwd, 'VERIFY_REPORT.md'), reportText);
@@ -732,6 +830,8 @@ module.exports = {
   renderBuildLog,
   parseBuildLog,
   safeVerifyPath,
+  resolveSafeVerifyPath,
+  extractBuildLogHash,
   inspectVerifyFile,
   renderVerifyReport,
   updateManifestAfterVerify,
