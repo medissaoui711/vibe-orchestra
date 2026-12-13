@@ -444,6 +444,160 @@ async function runBuild({ cwd, manifest, output }) {
   return { status: 'built', taskCount: plan.tasks.length, createdFiles, builtAt, checksum };
 }
 
+
+function parseBuildLog(buildLogText) {
+  const projectMatch = buildLogText.match(/^\s*-\s*\*\*اسم المشروع:\*\*\s*(.*?)\s*$/m);
+  const filesHeading = buildLogText.match(/^##\s*الملفات التي أنشأها BUILD\s*$/m);
+  if (!projectMatch || !filesHeading) throw new Error('بنية BUILD_LOG.md غير مكتملة: اسم المشروع أو قائمة الملفات غير موجودة.');
+  const start = buildLogText.indexOf(filesHeading[0]) + filesHeading[0].length;
+  const section = buildLogText.slice(start).split(/^---\s*$/m)[0];
+  const tick = String.fromCharCode(96);
+  const files = section.split(/\r?\n/).map(line => {
+    const trimmed = line.trim();
+    return trimmed.startsWith('- ' + tick) && trimmed.endsWith(tick) ? trimmed.slice(3, -1).trim() : '';
+  }).filter(Boolean);
+  if (files.length === 0) throw new Error('لا تحتوي BUILD_LOG.md على ملفات مسجلة للتحقق.');
+  if (new Set(files).size !== files.length) throw new Error('تحتوي BUILD_LOG.md على مسارات ملفات مكررة.');
+  return { projectName: projectMatch[1].trim(), files };
+}
+
+function safeVerifyPath(cwd, relativePath) {
+  if (!relativePath || path.isAbsolute(relativePath) || /^[A-Za-z]:/.test(relativePath) || relativePath.includes('\\')) throw new Error('مسار ملف غير آمن في BUILD_LOG.md: ' + relativePath);
+  if (relativePath.split('/').some(part => !part || part === '.' || part === '..')) throw new Error('مسار ملف غير آمن في BUILD_LOG.md: ' + relativePath);
+  const absolute = path.resolve(cwd, relativePath);
+  const relative = path.relative(cwd, absolute);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('مسار ملف خارج مجلد المشروع: ' + relativePath);
+  return absolute;
+}
+
+function inspectVerifyFile(content) {
+  const openBraces = (content.match(/\{/g) || []).length;
+  const closeBraces = (content.match(/\}/g) || []).length;
+  const openParens = (content.match(/\(/g) || []).length;
+  const closeParens = (content.match(/\)/g) || []).length;
+  const errors = [];
+  if (openBraces !== closeBraces) errors.push('عدم تطابق الأقواس المعقوفة: {=' + openBraces + ' و }=' + closeBraces);
+  if (openParens !== closeParens) errors.push('عدم تطابق الأقواس الدائرية: (=' + openParens + ' و )=' + closeParens);
+  return { errors, todoCount: (content.match(/TODO/g) || []).length };
+}
+
+function renderVerifyReport(report) {
+  const lines = [
+    '# VERIFY_REPORT.md — Build Verification Report', '',
+    '- **اسم المشروع:** ' + report.projectName,
+    '- **تاريخ التحقق:** ' + report.verifiedAt,
+    '- **عدد الملفات المتحقق منها:** ' + report.totalFiles,
+    '- **الملفات الموجودة:** ' + report.existingFiles.length,
+    '- **الملفات المفقودة:** ' + report.missingFiles.length,
+    '- **الملفات الفارغة:** ' + report.emptyFiles.length,
+    '- **الملفات ذات أخطاء الصياغة:** ' + report.syntaxErrors.length,
+    '- **عدد TODO المتبقية:** ' + report.todoCount, '',
+    '## الملفات المفقودة', '',
+    ...(report.missingFiles.length ? report.missingFiles.map(file => '- ' + file) : ['- لا توجد ملفات مفقودة.']), '',
+    '## الملفات الفارغة', '',
+    ...(report.emptyFiles.length ? report.emptyFiles.map(file => '- ' + file) : ['- لا توجد ملفات فارغة.']), '',
+    '## الملفات التي تحتوي على أخطاء صياغة', ''
+  ];
+  if (report.syntaxErrors.length) {
+    for (const item of report.syntaxErrors) {
+      lines.push('- ' + item.file);
+      for (const error of item.errors) lines.push('  - ' + error);
+    }
+  } else lines.push('- لا توجد أخطاء في توازن الأقواس.');
+  lines.push('', '## النتيجة النهائية', '', '**' + report.result + '**', '');
+  lines.push(report.result === 'PASS'
+    ? 'تم التحقق من وجود الملفات وعدم وجود أخطاء توازن الأقواس. هذه مراجعة بنيوية بسيطة وليست بديلاً عن اختبارات الصياغة أو التشغيل الكاملة.'
+    : 'يجب إصلاح الملفات المفقودة أو الفارغة أو ذات أخطاء توازن الأقواس ثم إعادة تشغيل VERIFY.');
+  lines.push('');
+  return lines.join('\n');
+}
+
+function updateManifestAfterVerify(manifest, reportHash, verifiedAt, passed) {
+  const stagePattern = /^(\s*-\s*\*\*المرحلة الحالية:\*\*\s*)VERIFY\s*$/m;
+  if (!stagePattern.test(manifest)) throw new Error('تعذر تحديث المرحلة: لم يتم العثور على VERIFY في VIBE.md.');
+  let updated = passed ? manifest.replace(stagePattern, '$1REVIEW') : manifest;
+  const gateLine = passed
+    ? '- **Gate VERIFY:** OPEN - تم التحقق من البناء (SHA-256: ' + reportHash + ')'
+    : '- **Gate VERIFY:** CLOSED - يجب إصلاح الملفات المذكورة في VERIFY_REPORT.md (SHA-256: ' + reportHash + ')';
+  const gatePattern = /^\s*-\s*\*\*Gate VERIFY:\*\*.*$/m;
+  if (gatePattern.test(updated)) updated = updated.replace(gatePattern, gateLine);
+  else updated = updated.trimEnd() + '\n' + gateLine + '\n';
+  const dateLine = '- **تاريخ VERIFY:** ' + verifiedAt;
+  const datePattern = /^\s*-\s*\*\*تاريخ VERIFY:\*\*.*$/m;
+  if (datePattern.test(updated)) updated = updated.replace(datePattern, dateLine);
+  else updated = updated.trimEnd() + '\n' + dateLine + '\n';
+  return updated;
+}
+
+async function runVerify({ cwd, manifest, output }) {
+  let planText;
+  let buildLogText;
+  try {
+    [planText, buildLogText] = await Promise.all([
+      fs.readFile(path.join(cwd, 'PLAN.md'), 'utf8'),
+      fs.readFile(path.join(cwd, 'BUILD_LOG.md'), 'utf8')
+    ]);
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      output.write('لا يوجد PLAN أو BUILD_LOG. شغّل BUILD أولاً.\n');
+      return { status: 'missing-build-input' };
+    }
+    throw error;
+  }
+  if (!/^\s*-\s*\*\*Gate BUILD:\*\*\s*OPEN\b/m.test(manifest)) {
+    output.write('رفض: لا يمكن بدء VERIFY قبل اكتمال BUILD وفتح Gate BUILD.\n');
+    return { status: 'build-gate-closed' };
+  }
+  const planName = planText.match(/^\s*-\s*\*\*اسم المشروع:\*\*\s*(.*?)\s*$/m);
+  if (!planName) throw new Error('تعذر استخراج اسم المشروع من PLAN.md.');
+  const buildLog = parseBuildLog(buildLogText);
+  const verifiedAt = new Date().toISOString();
+  const existingFiles = [];
+  const missingFiles = [];
+  const emptyFiles = [];
+  const syntaxErrors = [];
+  let todoCount = 0;
+  for (const relativePath of buildLog.files) {
+    const absolutePath = safeVerifyPath(cwd, relativePath);
+    let content;
+    try {
+      const stat = await fs.stat(absolutePath);
+      if (!stat.isFile()) {
+        missingFiles.push(relativePath);
+        continue;
+      }
+      content = await fs.readFile(absolutePath, 'utf8');
+      existingFiles.push(relativePath);
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
+        missingFiles.push(relativePath);
+        continue;
+      }
+      throw error;
+    }
+    if (Buffer.byteLength(content, 'utf8') === 0) {
+      emptyFiles.push(relativePath);
+      continue;
+    }
+    const inspection = inspectVerifyFile(content);
+    todoCount += inspection.todoCount;
+    if (inspection.errors.length) syntaxErrors.push({ file: relativePath, errors: inspection.errors });
+  }
+  const passed = missingFiles.length === 0 && emptyFiles.length === 0 && syntaxErrors.length === 0;
+  const report = {
+    projectName: planName[1].trim() || buildLog.projectName,
+    verifiedAt, totalFiles: buildLog.files.length, existingFiles, missingFiles,
+    emptyFiles, syntaxErrors, todoCount, result: passed ? 'PASS' : 'FAIL'
+  };
+  const reportText = renderVerifyReport(report);
+  await writeAtomic(path.join(cwd, 'VERIFY_REPORT.md'), reportText);
+  const reportHash = crypto.createHash('sha256').update(reportText, 'utf8').digest('hex');
+  await writeAtomic(path.join(cwd, 'VIBE.md'), updateManifestAfterVerify(manifest, reportHash, verifiedAt, passed));
+  if (passed) output.write('VERIFY PASS. المرحلة التالية: REVIEW.\n');
+  else output.write('VERIFY FAIL. أصلح الملفات في VERIFY_REPORT.md ثم شغّل start مرة أخرى.\n');
+  return { status: passed ? 'passed' : 'failed', report, reportHash };
+}
+
 async function runStart({
   argv = process.argv.slice(2),
   cwd = process.cwd(),
@@ -477,6 +631,7 @@ async function runStart({
 
   if (stage === 'PLAN') return runPlan({ cwd, manifest, input, output });
   if (stage === 'BUILD') return runBuild({ cwd, manifest, output });
+  if (stage === 'VERIFY') return runVerify({ cwd, manifest, output });
 
   if (stage !== 'DEFINE') {
     output.write('أنت الآن في مرحلة ' + stage + '. مرحلة DEFINE مغلقة. تنفيذ المراحل التالية سيأتي في خطوة لاحقة.\n');
@@ -575,6 +730,12 @@ module.exports = {
   renderBuildFile,
   updateManifestAfterBuild,
   renderBuildLog,
+  parseBuildLog,
+  safeVerifyPath,
+  inspectVerifyFile,
+  renderVerifyReport,
+  updateManifestAfterVerify,
+  runVerify,
   runBuild,
   runPlan,
   runStart
