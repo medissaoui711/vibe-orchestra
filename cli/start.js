@@ -576,7 +576,7 @@ function renderVerifyReport(report) {
 function updateManifestAfterVerify(manifest, reportHash, verifiedAt, passed) {
   const stagePattern = /^(\s*-\s*\*\*المرحلة الحالية:\*\*\s*)VERIFY\s*$/m;
   if (!stagePattern.test(manifest)) throw new Error('تعذر تحديث المرحلة: لم يتم العثور على VERIFY في VIBE.md.');
-  let updated = passed ? manifest.replace(stagePattern, '$1REVIEW') : manifest;
+  let updated = manifest;
   const gateLine = passed
     ? '- **Gate VERIFY:** OPEN - تم التحقق من البناء (SHA-256: ' + reportHash + ')'
     : '- **Gate VERIFY:** CLOSED - يجب إصلاح الملفات المذكورة في VERIFY_REPORT.md (SHA-256: ' + reportHash + ')';
@@ -737,7 +737,7 @@ async function runVerify({ cwd, manifest, output }) {
   await writeAtomic(path.join(cwd, 'VERIFY_REPORT.md'), reportText);
   const reportHash = crypto.createHash('sha256').update(reportText, 'utf8').digest('hex');
   await writeAtomic(path.join(cwd, 'VIBE.md'), updateManifestAfterVerify(manifest, reportHash, verifiedAt, passed));
-  if (passed) output.write('VERIFY PASS. المرحلة التالية: REVIEW.\n');
+  if (passed) output.write('VERIFY PASS. Gate VERIFY OPEN. لا يبدأ REVIEW دون تفويض مستقل.\n');
   else output.write('VERIFY FAIL. أصلح الملفات في VERIFY_REPORT.md ثم شغّل start مرة أخرى.\n');
   return { status: passed ? 'passed' : 'failed', report, reportHash };
 }
