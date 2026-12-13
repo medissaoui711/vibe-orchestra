@@ -597,14 +597,19 @@ async function runVerify({ cwd, manifest, output }) {
     existingFiles: [], missingFiles: [], emptyFiles: [], unsafePaths: [], delimiterErrors: [],
     todoCount: 0, planFilesMissingFromBuildLog: [], buildLogFilesNotInPlan: [],
     duplicatePlanFiles: [], duplicateBuildLogFiles: [], projectNameMismatch: false,
-    buildLogHashValid: false, planHashValid: false, expectedPlanHash: '', actualPlanHash: '', preflightErrors: [reason], result: 'FAIL'
+    buildLogHashValid: false, planHashValid: false, planIntegrityFailure: false, expectedPlanHash: '', actualPlanHash: '', preflightErrors: [reason], result: 'FAIL'
   });
   const persist = async (report) => {
     report.result = 'FAIL';
     const reportText = renderVerifyReport(report);
     await writeAtomic(path.join(cwd, 'VERIFY_REPORT.md'), reportText);
     const reportHash = crypto.createHash('sha256').update(reportText, 'utf8').digest('hex');
-    await writeAtomic(path.join(cwd, 'VIBE.md'), updateManifestAfterVerify(manifest, reportHash, verifiedAt, false));
+    let failedManifest = updateManifestAfterVerify(manifest, reportHash, verifiedAt, false);
+    if (report.planIntegrityFailure) {
+      const reason = report.preflightErrors?.[0] || 'SHA-256 الخاص بـ PLAN.md غير مطابق.';
+      failedManifest = updateManifestAfterPlanIntegrityFailure(failedManifest, reason);
+    }
+    await writeAtomic(path.join(cwd, 'VIBE.md'), failedManifest);
     output.write('VERIFY FAIL. أصلح الملفات في VERIFY_REPORT.md ثم شغّل start مرة أخرى.\n');
     return { status: 'failed', report, reportHash };
   };
@@ -633,7 +638,7 @@ async function runVerify({ cwd, manifest, output }) {
   if (!planHashValid) {
     const reason = expectedPlanHash ? 'PLAN.md عُدّل بعد الموافقة؛ SHA-256 الحالي لا يطابق Gate PLAN.' : 'بصمة SHA-256 المعتمدة للخطة مفقودة أو غير صالحة في Gate PLAN.';
     output.write('VERIFY FAIL: ' + reason + '\n');
-    return persist({ ...emptyReport(reason), planHashValid: false, expectedPlanHash, actualPlanHash });
+    return persist({ ...emptyReport(reason), planHashValid: false, planIntegrityFailure: true, expectedPlanHash, actualPlanHash });
   }
 
   let plan;
