@@ -241,7 +241,7 @@ jobs:
             fs.cpSync(seedProject, dir, { recursive: true });
             const manifestPath = path.join(dir, 'VIBE.md');
             let manifest = fs.readFileSync(manifestPath, 'utf8');
-            manifest = manifest.replace(/(المرحلة الحالية:\*\*\s*)REVIEW/m, '$1VERIFY');
+            manifest = manifest.replace('المرحلة الحالية:** REVIEW', 'المرحلة الحالية:** BUILD');
             manifest = manifest.replace(/^\s*-\s*\*\*Gate VERIFY:\*\*.*$/m,
               '- **Gate VERIFY:** CLOSED - اختبار VERIFY مستقل');
             fs.writeFileSync(manifestPath, manifest);
@@ -302,7 +302,7 @@ jobs:
             const plannedFiles = cli.parsePlanForBuild(planText).tasks.flatMap(task => task.files);
             for (const file of plannedFiles) fs.rmSync(path.join(dir, file), { force: true });
             fs.rmSync(path.join(dir, 'BUILD_LOG.md'), { force: true });
-            fs.appendFileSync(planPath, '\\nTampered before BUILD approval check.\\n');
+            fs.appendFileSync(planPath, '\nTampered before BUILD approval check.\n');
             const result = command(startCli, ['start'], dir);
             const after = fs.readFileSync(manifestPath, 'utf8');
             if (!result.includes('رفض BUILD: سلامة PLAN.md غير مثبتة')) throw new Error('BUILD did not reject modified PLAN.');
