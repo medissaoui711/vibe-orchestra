@@ -483,7 +483,9 @@ function sha256Text(content) {
 }
 
 function updateManifestAfterPlanIntegrityFailure(manifest, reason) {
-  const gateLine = '- **Gate PLAN:** CLOSED - فشل التحقق من سلامة PLAN.md: ' + reason;
+  const approvedHash = extractPlanHash(manifest);
+  const hashSuffix = approvedHash ? ' (SHA-256: ' + approvedHash + ')' : '';
+  const gateLine = '- **Gate PLAN:** CLOSED - فشل التحقق من سلامة PLAN.md: ' + reason + hashSuffix;
   const gatePattern = /^\s*-\s*\*\*Gate PLAN:\*\*.*$/m;
   if (gatePattern.test(manifest)) return manifest.replace(gatePattern, gateLine);
   return manifest.trimEnd() + '\n' + gateLine + '\n';
@@ -542,7 +544,8 @@ function renderVerifyReport(report) {
     '- **المسارات غير الآمنة أو غير القابلة للحل:** ' + report.unsafePaths.length,
     '- **أخطاء Structural Delimiter Check:** ' + report.delimiterErrors.length,
     '- **عدد TODO المتبقية:** ' + report.todoCount,
-    '- **تطابق SHA-256 لـ PLAN:** ' + (report.planHashValid ? 'نعم' : 'لا'),
+    '- **حالة Gate PLAN:** ' + (report.planGateOpen ? 'OPEN' : 'CLOSED'),
+    '- **تطابق SHA-256 لـ PLAN:** ' + (report.planHashValid === null ? 'لم يُفحص' : (report.planHashValid ? 'نعم' : 'لا')),
     '- **SHA-256 الحالي لـ PLAN:** ' + (report.actualPlanHash || 'غير متاح'),
     '- **SHA-256 المعتمد لـ PLAN:** ' + (report.expectedPlanHash || 'غير موجود/غير صالح'),
     '- **تطابق SHA-256 لـ BUILD_LOG:** ' + (report.buildLogHashValid ? 'نعم' : 'لا'), '',
@@ -592,12 +595,12 @@ function updateManifestAfterVerify(manifest, reportHash, verifiedAt, passed) {
 
 async function runVerify({ cwd, manifest, output }) {
   const verifiedAt = new Date().toISOString();
-  const emptyReport = (reason) => ({
+  const emptyReport = (reason, planGateOpen = false) => ({
     projectName: 'غير محدد', verifiedAt, expectedFiles: [], buildLogFiles: [], totalFiles: 0,
     existingFiles: [], missingFiles: [], emptyFiles: [], unsafePaths: [], delimiterErrors: [],
     todoCount: 0, planFilesMissingFromBuildLog: [], buildLogFilesNotInPlan: [],
     duplicatePlanFiles: [], duplicateBuildLogFiles: [], projectNameMismatch: false,
-    buildLogHashValid: false, planHashValid: false, planIntegrityFailure: false, expectedPlanHash: '', actualPlanHash: '', preflightErrors: [reason], result: 'FAIL'
+    buildLogHashValid: false, planHashValid: null, planGateOpen, planIntegrityFailure: false, expectedPlanHash: '', actualPlanHash: '', preflightErrors: [reason], result: 'FAIL'
   });
   const persist = async (report) => {
     report.result = 'FAIL';
@@ -614,6 +617,13 @@ async function runVerify({ cwd, manifest, output }) {
     return { status: 'failed', report, reportHash };
   };
 
+  const planGateOpen = /^\s*-\s*\*\*Gate PLAN:\*\*\s*OPEN\b/m.test(manifest);
+  if (!planGateOpen) {
+    const reason = 'Gate PLAN مغلقة؛ يلزم اعتماد PLAN جديد قبل استئناف VERIFY.';
+    output.write('VERIFY FAIL: ' + reason + '\n');
+    return persist({ ...emptyReport(reason), planGateOpen: false });
+  }
+
   let planText;
   let buildLogText;
   try {
@@ -624,7 +634,7 @@ async function runVerify({ cwd, manifest, output }) {
   } catch (error) {
     if (error.code === 'ENOENT') {
       output.write('لا يوجد PLAN أو BUILD_LOG. شغّل BUILD أولاً.\n');
-      return persist(emptyReport('PLAN.md أو BUILD_LOG.md غير موجود.'));
+      return persist(emptyReport('PLAN.md أو BUILD_LOG.md غير موجود.', planGateOpen));
     }
     throw error;
   }
@@ -633,12 +643,12 @@ async function runVerify({ cwd, manifest, output }) {
   const planHashValid = Boolean(expectedPlanHash) && expectedPlanHash === actualPlanHash;
   if (!/^\s*-\s*\*\*Gate BUILD:\*\*\s*OPEN\b/m.test(manifest)) {
     output.write('رفض: لا يمكن بدء VERIFY قبل اكتمال BUILD وفتح Gate BUILD.\n');
-    return persist({ ...emptyReport('Gate BUILD مغلق أو غير موجود.'), planHashValid, expectedPlanHash, actualPlanHash });
+    return persist({ ...emptyReport('Gate BUILD مغلق أو غير موجود.'), planGateOpen, planHashValid, expectedPlanHash, actualPlanHash });
   }
   if (!planHashValid) {
     const reason = expectedPlanHash ? 'PLAN.md عُدّل بعد الموافقة؛ SHA-256 الحالي لا يطابق Gate PLAN.' : 'بصمة SHA-256 المعتمدة للخطة مفقودة أو غير صالحة في Gate PLAN.';
     output.write('VERIFY FAIL: ' + reason + '\n');
-    return persist({ ...emptyReport(reason), planHashValid: false, planIntegrityFailure: true, expectedPlanHash, actualPlanHash });
+    return persist({ ...emptyReport(reason), planGateOpen, planHashValid: false, planIntegrityFailure: true, expectedPlanHash, actualPlanHash });
   }
 
   let plan;
@@ -647,7 +657,7 @@ async function runVerify({ cwd, manifest, output }) {
     plan = parsePlanForBuild(planText);
     buildLog = parseBuildLog(buildLogText);
   } catch (error) {
-    return persist({ ...emptyReport(error.message), planHashValid, expectedPlanHash, actualPlanHash });
+    return persist({ ...emptyReport(error.message), planGateOpen, planHashValid, expectedPlanHash, actualPlanHash });
   }
 
   const expectedFiles = plan.tasks.flatMap(task => task.files);
@@ -720,6 +730,7 @@ async function runVerify({ cwd, manifest, output }) {
     duplicateBuildLogFiles.length === 0 &&
     !projectNameMismatch &&
     buildLogHashValid &&
+    planGateOpen &&
     planHashValid &&
     missingFiles.length === 0 &&
     emptyFiles.length === 0 &&
@@ -730,7 +741,7 @@ async function runVerify({ cwd, manifest, output }) {
     totalFiles: expectedFiles.length, existingFiles, missingFiles, emptyFiles, unsafePaths,
     delimiterErrors, todoCount, planFilesMissingFromBuildLog, buildLogFilesNotInPlan,
     duplicatePlanFiles, duplicateBuildLogFiles, projectNameMismatch, buildLogHashValid,
-    planHashValid, expectedPlanHash, actualPlanHash,
+    planGateOpen, planHashValid, expectedPlanHash, actualPlanHash,
     result: passed ? 'PASS' : 'FAIL'
   };
   const reportText = renderVerifyReport(report);
@@ -771,6 +782,16 @@ async function runStart({
   if (!stage) {
     output.write('تعذر تحديد المرحلة الحالية من VIBE.md. لم يتم تنفيذ أي إجراء.\n');
     return { status: 'invalid-manifest' };
+  }
+
+  if (argv[1] === '--reapprove-plan') {
+    if (stage !== 'VERIFY' || !/^\s*-\s*\*\*Gate PLAN:\*\*\s*CLOSED\b/m.test(manifest)) {
+      output.write('رفض إعادة اعتماد PLAN: هذا المسار متاح فقط من VERIFY بعد إغلاق Gate PLAN.\n');
+      return { status: 'reapproval-not-allowed', stage };
+    }
+    output.write('إعادة اعتماد PLAN مطلوبة قبل استئناف BUILD وVERIFY.\n');
+    const planStageManifest = manifest.replace(/^(\s*-\s*\*\*المرحلة الحالية:\*\*\s*)VERIFY\s*$/m, '$1PLAN');
+    return runPlan({ cwd, manifest: planStageManifest, input, output });
   }
 
   if (stage === 'PLAN') return runPlan({ cwd, manifest, input, output });

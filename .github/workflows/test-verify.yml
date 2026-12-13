@@ -4,10 +4,14 @@ on:
   push:
     branches:
       - main
+      - 'fix/**'
     paths:
       - "cli/start.js"
       - "cli/init.js"
       - ".github/workflows/test-verify.yml"
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -334,6 +338,45 @@ jobs:
             if (!result.report.includes('تطابق SHA-256 لـ PLAN:** لا')) throw new Error('PLAN hash mismatch missing from VERIFY_REPORT.');
             if (!result.manifest.includes('Gate PLAN:** CLOSED')) throw new Error('PLAN gate was not closed after post-BUILD tampering.');
             writeCase('00-plan-tampered-after-build', dir);
+          }
+
+          // Restoring the original PLAN must not reopen its closed approval gate.
+          {
+            const dir = project('plan-restored-without-reapproval');
+            const planPath = path.join(dir, 'PLAN.md');
+            const originalPlan = fs.readFileSync(planPath, 'utf8');
+            fs.appendFileSync(planPath, '\\nTampered after BUILD.\\n');
+            assertFailClosed(dir, 'PLAN tampering closes approval gates before restoration', 'PLAN.md عُدّل بعد الموافقة');
+            fs.writeFileSync(planPath, originalPlan);
+            const cli = require(startCli);
+            const manifestAfterFailure = fs.readFileSync(path.join(dir, 'VIBE.md'), 'utf8');
+            const approvedHash = cli.extractPlanHash(manifestAfterFailure);
+            const restoredHash = cli.sha256Text(originalPlan);
+            if (!approvedHash || approvedHash !== restoredHash) throw new Error('Restored PLAN does not match the originally approved SHA-256.');
+            const restoredAttempt = verify(dir);
+            if (!restoredAttempt.output.includes('VERIFY FAIL.') || !restoredAttempt.report.includes('حالة Gate PLAN:** CLOSED') ||
+                !restoredAttempt.report.includes('تطابق SHA-256 لـ PLAN:** لم يُفحص') ||
+                !restoredAttempt.manifest.includes('Gate PLAN:** CLOSED') || !restoredAttempt.manifest.includes('Gate VERIFY:** CLOSED')) {
+              throw new Error('Restored PLAN bypassed the closed PLAN gate without a new approval.');
+            }
+            console.log('PASS: restoring the exact original PLAN without approval -> VERIFY rejected before PLAN parsing; Gate PLAN and Gate VERIFY remain CLOSED.');
+            writeCase('00-plan-restored-without-reapproval', dir);
+
+            const approvalOutput = command(startCli, ['start', '--reapprove-plan'], dir, 'نعم\n');
+            if (!approvalOutput.includes('تمت الموافقة على الخطة. المرحلة التالية: BUILD.') ||
+                !fs.readFileSync(path.join(dir, 'VIBE.md'), 'utf8').includes('المرحلة الحالية:** BUILD') ||
+                !fs.readFileSync(path.join(dir, 'VIBE.md'), 'utf8').includes('Gate PLAN:** OPEN')) {
+              throw new Error('Explicit new PLAN approval did not reopen Gate PLAN and return to BUILD.');
+            }
+            const buildOutput = command(startCli, ['start'], dir);
+            if (!buildOutput.includes('تم إنشاء هيكل المشروع. المرحلة التالية: VERIFY.')) throw new Error('BUILD did not resume after new PLAN approval.');
+            const resumed = verify(dir);
+            if (!resumed.output.includes('VERIFY PASS.') || !resumed.report.includes('**PASS**') ||
+                !resumed.manifest.includes('Gate VERIFY:** OPEN') || !resumed.manifest.includes('المرحلة الحالية:** VERIFY')) {
+              throw new Error('VERIFY did not resume successfully after new PLAN approval and BUILD.');
+            }
+            console.log('PASS: explicit new PLAN approval -> BUILD resumed -> VERIFY PASS and Gate VERIFY OPEN.');
+            writeCase('00-plan-new-approval-resumed-pass', dir);
           }
 
           // Remove a BUILD_LOG path while leaving the real file untouched.
