@@ -263,6 +263,15 @@ jobs:
             console.log('PASS: ' + label + ' -> FAIL, Gate VERIFY CLOSED.');
             return result;
           }
+          function refreshPlanHash(dir) {
+            const plan = fs.readFileSync(path.join(dir, 'PLAN.md'), 'utf8');
+            const hash = crypto.createHash('sha256').update(plan, 'utf8').digest('hex');
+            const manifestPath = path.join(dir, 'VIBE.md');
+            const manifest = fs.readFileSync(manifestPath, 'utf8');
+            const updated = manifest.replace(/(Gate PLAN:\*\* OPEN[^\n]*SHA-256:\s*)[a-f0-9]{64}/i, '$1' + hash);
+            if (updated === manifest) throw new Error('Could not refresh PLAN SHA-256.');
+            fs.writeFileSync(manifestPath, updated);
+          }
           function refreshBuildHash(dir) {
             const log = fs.readFileSync(path.join(dir, 'BUILD_LOG.md'), 'utf8');
             const hash = crypto.createHash('sha256').update(log, 'utf8').digest('hex');
@@ -393,6 +402,7 @@ jobs:
             const line = '     - ' + tick + file + tick;
             if (!plan.includes(line)) throw new Error('Planned file entry not found for duplicate-path test.');
             fs.writeFileSync(planPath, plan.replace(line, line + '\n' + line));
+            refreshPlanHash(dir);
             assertFailClosed(dir, 'duplicate path in PLAN', 'مسار مكرر في PLAN: ' + file);
             writeCase('05-duplicate-plan-path', dir);
           }
