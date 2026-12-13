@@ -92,7 +92,7 @@ jobs:
           console.log('PASS: ' + plan.tasks.length + ' tasks and all ' + expected.length + ' planned files exist; BUILD_LOG, VERIFY stage and BUILD gate verified.');
           NODE
 
-      - name: Run VERIFY and confirm PASS opens REVIEW gate
+      - name: Run VERIFY PASS and keep REVIEW blocked pending separate authorization
         shell: bash
         run: |
           set -euo pipefail
