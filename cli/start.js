@@ -483,7 +483,9 @@ function sha256Text(content) {
 }
 
 function updateManifestAfterPlanIntegrityFailure(manifest, reason) {
-  const gateLine = '- **Gate PLAN:** CLOSED - فشل التحقق من سلامة PLAN.md: ' + reason;
+  const approvedHash = extractPlanHash(manifest);
+  const hashSuffix = approvedHash ? ' (SHA-256: ' + approvedHash + ')' : '';
+  const gateLine = '- **Gate PLAN:** CLOSED - فشل التحقق من سلامة PLAN.md: ' + reason + hashSuffix;
   const gatePattern = /^\s*-\s*\*\*Gate PLAN:\*\*.*$/m;
   if (gatePattern.test(manifest)) return manifest.replace(gatePattern, gateLine);
   return manifest.trimEnd() + '\n' + gateLine + '\n';
