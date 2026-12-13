@@ -329,6 +329,34 @@ jobs:
             writeCase('03-unplanned-file', dir);
           }
 
+          // Duplicate BUILD_LOG path must fail even when the digest is updated.
+          {
+            const dir = project('duplicate-build-log-entry');
+            const file = firstLoggedFile(dir);
+            const logPath = path.join(dir, 'BUILD_LOG.md');
+            const log = fs.readFileSync(logPath, 'utf8');
+            const tick = String.fromCharCode(96);
+            const line = '- ' + tick + file + tick;
+            fs.writeFileSync(logPath, log.replace(line, line + '\\n' + line));
+            refreshBuildHash(dir);
+            assertFailClosed(dir, 'duplicate path in BUILD_LOG', 'مسار مكرر في BUILD_LOG: ' + file);
+            writeCase('04-duplicate-build-log-path', dir);
+          }
+
+          // Duplicate PLAN path must fail even if BUILD_LOG remains unchanged.
+          {
+            const dir = project('duplicate-plan-entry');
+            const file = firstLoggedFile(dir);
+            const planPath = path.join(dir, 'PLAN.md');
+            const plan = fs.readFileSync(planPath, 'utf8');
+            const tick = String.fromCharCode(96);
+            const line = '     - ' + tick + file + tick;
+            if (!plan.includes(line)) throw new Error('Planned file entry not found for duplicate-path test.');
+            fs.writeFileSync(planPath, plan.replace(line, line + '\\n' + line));
+            assertFailClosed(dir, 'duplicate path in PLAN', 'مسار مكرر في PLAN: ' + file);
+            writeCase('05-duplicate-plan-path', dir);
+          }
+
           // A planned file points outside the project; target contents must not be read.
           {
             const dir = project('external-symlink');
@@ -341,7 +369,7 @@ jobs:
             fs.symlinkSync(externalTarget, planned);
             const result = assertFailClosed(dir, 'external symlink rejected before read', 'يشير خارج مجلد المشروع');
             if (result.report.includes('EXTERNAL_SENTINEL')) throw new Error('External target content appears in report.');
-            writeCase('04-external-symlink-fail', dir);
+            writeCase('06-external-symlink-fail', dir);
             fs.rmSync(planned);
             fs.writeFileSync(planned, original);
             command(startCli, ['start'], dir);
@@ -351,7 +379,7 @@ jobs:
               throw new Error('VERIFY did not PASS after external symlink repair.');
             }
             console.log('PASS: external symlink repair -> VERIFY PASS, Gate VERIFY OPEN.');
-            writeCase('05-external-symlink-repaired-pass', dir);
+            writeCase('07-external-symlink-repaired-pass', dir);
           }
 
           // Broken symbolic link.
@@ -362,7 +390,7 @@ jobs:
             fs.rmSync(planned);
             fs.symlinkSync(path.join(root, 'does-not-exist.ts'), planned);
             assertFailClosed(dir, 'broken symlink rejected', 'الرابط الرمزي مكسور');
-            writeCase('06-broken-symlink', dir);
+            writeCase('08-broken-symlink', dir);
           }
 
           // Nested symlink chain whose final target is outside the project.
@@ -380,7 +408,7 @@ jobs:
             fs.symlinkSync(linkB, planned);
             const result = assertFailClosed(dir, 'nested symlink chain rejected', 'يشير خارج مجلد المشروع');
             if (result.report.includes('NESTED_EXTERNAL_SENTINEL')) throw new Error('Nested external target was read.');
-            writeCase('07-nested-symlink-chain', dir);
+            writeCase('09-nested-symlink-chain', dir);
           }
 
           console.log('PASS: corrective VERIFY integrity and symlink cases completed.');
