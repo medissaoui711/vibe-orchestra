@@ -99,16 +99,16 @@ jobs:
           cd "$RUNNER_TEMP/build-approved/build-approved"
           verify_output="$(node "$GITHUB_WORKSPACE/cli/start.js" start)"
           printf '%s\n' "$verify_output"
-          grep -Fq 'VERIFY PASS. المرحلة التالية: REVIEW.' <<< "$verify_output"
+          grep -Fq 'VERIFY PASS. Gate VERIFY OPEN. لا يبدأ REVIEW دون تفويض مستقل.' <<< "$verify_output"
           test -s VERIFY_REPORT.md
           grep -Fq '**PASS**' VERIFY_REPORT.md
           grep -Fq 'تطابق SHA-256 لـ PLAN:** نعم' VERIFY_REPORT.md
-          grep -Fq 'المرحلة الحالية:** REVIEW' VIBE.md
+          grep -Fq 'المرحلة الحالية:** VERIFY' VIBE.md
           grep -Fq 'Gate VERIFY:** OPEN - تم التحقق من البناء' VIBE.md
           grep -Fq 'عدد الملفات المتحقق منها:** 24' VERIFY_REPORT.md
           grep -Fq 'الملفات الموجودة:** 24' VERIFY_REPORT.md
           grep -Fq 'الملفات المفقودة:** 0' VERIFY_REPORT.md
-          echo 'PASS: VERIFY_REPORT.md reports PASS for 24 files; REVIEW stage and VERIFY gate are OPEN.'
+          echo 'PASS: VERIFY_REPORT.md reports PASS for 24 files; VERIFY remains current and its gate is OPEN.'
 
       - name: Delete one built file and confirm VERIFY FAIL keeps VERIFY closed
         shell: bash
@@ -303,7 +303,7 @@ jobs:
             fs.cpSync(seedProject, dir, { recursive: true });
             const manifestPath = path.join(dir, 'VIBE.md');
             let manifest = fs.readFileSync(manifestPath, 'utf8');
-            manifest = manifest.replace('المرحلة الحالية:** REVIEW', 'المرحلة الحالية:** BUILD');
+            manifest = manifest.replace('المرحلة الحالية:** VERIFY', 'المرحلة الحالية:** BUILD');
             if (!manifest.includes('المرحلة الحالية:** BUILD')) throw new Error('Could not set BUILD stage in tamper fixture: ' + manifest.match(/المرحلة الحالية[^\\n]*/)?.[0]);
             fs.writeFileSync(manifestPath, manifest);
             const planPath = path.join(dir, 'PLAN.md');
