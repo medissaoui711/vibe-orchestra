@@ -102,6 +102,7 @@ jobs:
           grep -Fq 'VERIFY PASS. المرحلة التالية: REVIEW.' <<< "$verify_output"
           test -s VERIFY_REPORT.md
           grep -Fq '**PASS**' VERIFY_REPORT.md
+          grep -Fq 'تطابق SHA-256 لـ PLAN:** نعم' VERIFY_REPORT.md
           grep -Fq 'المرحلة الحالية:** REVIEW' VIBE.md
           grep -Fq 'Gate VERIFY:** OPEN - تم التحقق من البناء' VIBE.md
           grep -Fq 'عدد الملفات المتحقق منها:** 24' VERIFY_REPORT.md
@@ -285,6 +286,43 @@ jobs:
               const source = path.join(dir, file);
               if (fs.existsSync(source)) fs.copyFileSync(source, path.join(target, file));
             }
+          }
+
+          // PLAN tampering after approval and before BUILD must block all source writes.
+          {
+            const dir = path.join(root, 'plan-tampered-before-build');
+            fs.cpSync(seedProject, dir, { recursive: true });
+            const manifestPath = path.join(dir, 'VIBE.md');
+            let manifest = fs.readFileSync(manifestPath, 'utf8');
+            manifest = manifest.replace(/(المرحلة الحالية:\\*\\*\\s*)REVIEW/m, '$1BUILD');
+            fs.writeFileSync(manifestPath, manifest);
+            const planPath = path.join(dir, 'PLAN.md');
+            const planText = fs.readFileSync(planPath, 'utf8');
+            const cli = require(startCli);
+            const plannedFiles = cli.parsePlanForBuild(planText).tasks.flatMap(task => task.files);
+            for (const file of plannedFiles) fs.rmSync(path.join(dir, file), { force: true });
+            fs.rmSync(path.join(dir, 'BUILD_LOG.md'), { force: true });
+            fs.appendFileSync(planPath, '\\nTampered before BUILD approval check.\\n');
+            const result = command(startCli, ['start'], dir);
+            const after = fs.readFileSync(manifestPath, 'utf8');
+            if (!result.includes('رفض BUILD: سلامة PLAN.md غير مثبتة')) throw new Error('BUILD did not reject modified PLAN.');
+            if (!after.includes('المرحلة الحالية:** BUILD') || !after.includes('Gate PLAN:** CLOSED')) {
+              throw new Error('BUILD tamper failure did not keep BUILD stage and close PLAN gate.');
+            }
+            if (fs.existsSync(path.join(dir, 'BUILD_LOG.md'))) throw new Error('BUILD_LOG was created after PLAN integrity failure.');
+            for (const file of plannedFiles) if (fs.existsSync(path.join(dir, file))) throw new Error('BUILD created a file after PLAN integrity failure: ' + file);
+            console.log('PASS: PLAN modified after approval before BUILD -> rejected, no source files/BUILD_LOG, Gate PLAN CLOSED.');
+            writeCase('00-plan-tampered-before-build', dir);
+          }
+
+          // PLAN tampering after BUILD must block VERIFY and keep both relevant gates closed.
+          {
+            const dir = project('plan-tampered-after-build');
+            fs.appendFileSync(path.join(dir, 'PLAN.md'), '\\nTampered after BUILD.\\n');
+            const result = assertFailClosed(dir, 'PLAN changed after BUILD', 'PLAN.md عُدّل بعد الموافقة');
+            if (!result.report.includes('تطابق SHA-256 لـ PLAN:** لا')) throw new Error('PLAN hash mismatch missing from VERIFY_REPORT.');
+            if (!result.manifest.includes('Gate PLAN:** CLOSED')) throw new Error('PLAN gate was not closed after post-BUILD tampering.');
+            writeCase('00-plan-tampered-after-build', dir);
           }
 
           // Remove a BUILD_LOG path while leaving the real file untouched.
