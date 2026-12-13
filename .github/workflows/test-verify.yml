@@ -14,8 +14,8 @@ permissions:
   contents: read
 
 jobs:
-  test-build:
-    name: Test BUILD generation and approval gate
+  test-verify:
+    name: Test VERIFY generation and approval gates
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Orchestra
@@ -216,5 +216,8 @@ jobs:
             ${{ runner.temp }}/build-approved/build-approved/PLAN.md
             ${{ runner.temp }}/build-approved/build-approved/BUILD_LOG.md
             ${{ runner.temp }}/build-approved/build-approved/VIBE.md
+            ${{ runner.temp }}/build-approved/build-approved/VERIFY_REPORT.md
+            ${{ runner.temp }}/verify-failed/verify-failed/VERIFY_REPORT.md
+            ${{ runner.temp }}/verify-failed/verify-failed/VIBE.md
             ${{ runner.temp }}/build-rejected/build-rejected/VIBE.md
           if-no-files-found: error
