@@ -132,7 +132,11 @@ jobs:
           removed_file="$(node - <<'NODE'
           const fs = require('node:fs');
           const text = fs.readFileSync('BUILD_LOG.md', 'utf8');
-          const line = text.split(/\r?\n/).find(value => /^\s*-\s*`[^`]+`\s*$/.test(value));
+          const tick = String.fromCharCode(96);
+          const line = text.split(/\r?\n/).find(value => {
+            const trimmed = value.trim();
+            return trimmed.startsWith('- ' + tick) && trimmed.endsWith(tick);
+          });
           if (!line) throw new Error('No logged build file found to remove.');
           const file = line.trim().slice(3, -1);
           fs.rmSync(file);
