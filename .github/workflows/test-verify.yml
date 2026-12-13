@@ -223,10 +223,11 @@ jobs:
 
           const workspace = process.env.GITHUB_WORKSPACE;
           const root = path.join(process.env.RUNNER_TEMP, 'verify-corrective-cases');
-          const initCli = path.join(workspace, 'cli/init.js');
           const startCli = path.join(workspace, 'cli/start.js');
+          const seedProject = path.join(process.env.RUNNER_TEMP, 'build-approved', 'build-approved');
           fs.rmSync(root, { recursive: true, force: true });
           fs.mkdirSync(root, { recursive: true });
+          if (!fs.existsSync(path.join(seedProject, 'BUILD_LOG.md'))) throw new Error('The preceding approved BUILD fixture is unavailable.');
 
           function command(file, args, cwd, input = '') {
             const result = spawnSync(process.execPath, [file, ...args], { cwd, input, encoding: 'utf8' });
@@ -235,15 +236,14 @@ jobs:
             return result.stdout;
           }
           function project(name) {
-            const base = path.join(root, name);
-            fs.mkdirSync(base, { recursive: true });
-            command(initCli, ['init', name], base, 'Dashboard\n2\n6,7\n');
-            const dir = path.join(base, name);
-            command(startCli, ['start'], dir,
-              'منصة لإدارة المتاجر والمنتجات عبر لوحة تحكم موحدة.\nأصحاب المتاجر ومديرو العمليات.\nإدارة المنتجات، متابعة الطلبات، تقارير المبيعات\nنعم\n');
-            command(startCli, ['start'], dir, 'نعم\n');
-            command(startCli, ['start'], dir);
-            if (!fs.existsSync(path.join(dir, 'BUILD_LOG.md'))) throw new Error('BUILD_LOG missing for ' + name);
+            const dir = path.join(root, name);
+            fs.cpSync(seedProject, dir, { recursive: true });
+            const manifestPath = path.join(dir, 'VIBE.md');
+            let manifest = fs.readFileSync(manifestPath, 'utf8');
+            manifest = manifest.replace(/(المرحلة الحالية:\*\*\\s*)REVIEW/m, '$1VERIFY');
+            manifest = manifest.replace(/^\\s*-\\s*\\*\\*Gate VERIFY:\*\\*.*$/m,
+              '- **Gate VERIFY:** CLOSED - اختبار VERIFY مستقل');
+            fs.writeFileSync(manifestPath, manifest);
             return dir;
           }
           function verify(dir) {
