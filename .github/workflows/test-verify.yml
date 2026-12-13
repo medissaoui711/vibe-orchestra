@@ -341,6 +341,7 @@ jobs:
             fs.symlinkSync(externalTarget, planned);
             const result = assertFailClosed(dir, 'external symlink rejected before read', 'يشير خارج مجلد المشروع');
             if (result.report.includes('EXTERNAL_SENTINEL')) throw new Error('External target content appears in report.');
+            writeCase('04-external-symlink-fail', dir);
             fs.rmSync(planned);
             fs.writeFileSync(planned, original);
             command(startCli, ['start'], dir);
@@ -350,7 +351,7 @@ jobs:
               throw new Error('VERIFY did not PASS after external symlink repair.');
             }
             console.log('PASS: external symlink repair -> VERIFY PASS, Gate VERIFY OPEN.');
-            writeCase('04-external-symlink-repaired-pass', dir);
+            writeCase('05-external-symlink-repaired-pass', dir);
           }
 
           // Broken symbolic link.
@@ -361,7 +362,7 @@ jobs:
             fs.rmSync(planned);
             fs.symlinkSync(path.join(root, 'does-not-exist.ts'), planned);
             assertFailClosed(dir, 'broken symlink rejected', 'الرابط الرمزي مكسور');
-            writeCase('05-broken-symlink', dir);
+            writeCase('06-broken-symlink', dir);
           }
 
           // Nested symlink chain whose final target is outside the project.
@@ -379,7 +380,7 @@ jobs:
             fs.symlinkSync(linkB, planned);
             const result = assertFailClosed(dir, 'nested symlink chain rejected', 'يشير خارج مجلد المشروع');
             if (result.report.includes('NESTED_EXTERNAL_SENTINEL')) throw new Error('Nested external target was read.');
-            writeCase('06-nested-symlink-chain', dir);
+            writeCase('07-nested-symlink-chain', dir);
           }
 
           console.log('PASS: corrective VERIFY integrity and symlink cases completed.');
