@@ -593,12 +593,12 @@ function updateManifestAfterVerify(manifest, reportHash, verifiedAt, passed) {
 
 async function runVerify({ cwd, manifest, output }) {
   const verifiedAt = new Date().toISOString();
-  const emptyReport = (reason) => ({
+  const emptyReport = (reason, planGateOpen = false) => ({
     projectName: 'غير محدد', verifiedAt, expectedFiles: [], buildLogFiles: [], totalFiles: 0,
     existingFiles: [], missingFiles: [], emptyFiles: [], unsafePaths: [], delimiterErrors: [],
     todoCount: 0, planFilesMissingFromBuildLog: [], buildLogFilesNotInPlan: [],
     duplicatePlanFiles: [], duplicateBuildLogFiles: [], projectNameMismatch: false,
-    buildLogHashValid: false, planHashValid: null, planGateOpen: false, planIntegrityFailure: false, expectedPlanHash: '', actualPlanHash: '', preflightErrors: [reason], result: 'FAIL'
+    buildLogHashValid: false, planHashValid: null, planGateOpen, planIntegrityFailure: false, expectedPlanHash: '', actualPlanHash: '', preflightErrors: [reason], result: 'FAIL'
   });
   const persist = async (report) => {
     report.result = 'FAIL';
@@ -632,7 +632,7 @@ async function runVerify({ cwd, manifest, output }) {
   } catch (error) {
     if (error.code === 'ENOENT') {
       output.write('لا يوجد PLAN أو BUILD_LOG. شغّل BUILD أولاً.\n');
-      return persist(emptyReport('PLAN.md أو BUILD_LOG.md غير موجود.'));
+      return persist(emptyReport('PLAN.md أو BUILD_LOG.md غير موجود.', planGateOpen));
     }
     throw error;
   }
