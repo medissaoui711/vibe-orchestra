@@ -240,8 +240,8 @@ jobs:
             fs.cpSync(seedProject, dir, { recursive: true });
             const manifestPath = path.join(dir, 'VIBE.md');
             let manifest = fs.readFileSync(manifestPath, 'utf8');
-            manifest = manifest.replace(/(المرحلة الحالية:\*\*\\s*)REVIEW/m, '$1VERIFY');
-            manifest = manifest.replace(/^\\s*-\\s*\\*\\*Gate VERIFY:\*\\*.*$/m,
+            manifest = manifest.replace(/(المرحلة الحالية:\*\*\s*)REVIEW/m, '$1VERIFY');
+            manifest = manifest.replace(/^\s*-\s*\*\*Gate VERIFY:\*\*.*$/m,
               '- **Gate VERIFY:** CLOSED - اختبار VERIFY مستقل');
             fs.writeFileSync(manifestPath, manifest);
             return dir;
