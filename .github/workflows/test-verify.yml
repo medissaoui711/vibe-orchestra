@@ -24,7 +24,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
 
       - name: Validate CLI syntax and VERIFY parser
         shell: bash
@@ -210,6 +210,188 @@ jobs:
             exit 1
           fi
           echo 'PASS: BUILD rejected before PLAN approval; no source files or BUILD_LOG were created.'
+
+      - name: Test PLAN and BUILD_LOG integrity plus symbolic-link defenses
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const crypto = require('node:crypto');
+          const { spawnSync } = require('node:child_process');
+
+          const workspace = process.env.GITHUB_WORKSPACE;
+          const root = path.join(process.env.RUNNER_TEMP, 'verify-corrective-cases');
+          const initCli = path.join(workspace, 'cli/init.js');
+          const startCli = path.join(workspace, 'cli/start.js');
+          fs.rmSync(root, { recursive: true, force: true });
+          fs.mkdirSync(root, { recursive: true });
+
+          function command(file, args, cwd, input = '') {
+            const result = spawnSync(process.execPath, [file, ...args], { cwd, input, encoding: 'utf8' });
+            if (result.error) throw result.error;
+            if (result.status !== 0) throw new Error('Command failed: ' + file + '\n' + result.stdout + '\n' + result.stderr);
+            return result.stdout;
+          }
+          function project(name) {
+            const base = path.join(root, name);
+            fs.mkdirSync(base, { recursive: true });
+            command(initCli, ['init', name], base, 'Dashboard\n2\n6,7\n');
+            const dir = path.join(base, name);
+            command(startCli, ['start'], dir,
+              'منصة لإدارة المتاجر والمنتجات عبر لوحة تحكم موحدة.\nأصحاب المتاجر ومديرو العمليات.\nإدارة المنتجات، متابعة الطلبات، تقارير المبيعات\nنعم\n');
+            command(startCli, ['start'], dir, 'نعم\n');
+            command(startCli, ['start'], dir);
+            if (!fs.existsSync(path.join(dir, 'BUILD_LOG.md'))) throw new Error('BUILD_LOG missing for ' + name);
+            return dir;
+          }
+          function verify(dir) {
+            const output = command(startCli, ['start'], dir);
+            const report = fs.readFileSync(path.join(dir, 'VERIFY_REPORT.md'), 'utf8');
+            const manifest = fs.readFileSync(path.join(dir, 'VIBE.md'), 'utf8');
+            if (!output.includes('VERIFY FAIL.') && !output.includes('VERIFY PASS.')) throw new Error('Unexpected VERIFY output: ' + output);
+            return { output, report, manifest };
+          }
+          function assertFailClosed(dir, label, expected) {
+            const result = verify(dir);
+            if (!result.output.includes('VERIFY FAIL.') || !result.report.includes('**FAIL**')) throw new Error(label + ': expected VERIFY FAIL.');
+            if (!result.manifest.includes('المرحلة الحالية:** VERIFY') ||
+                !result.manifest.includes('Gate VERIFY:** CLOSED')) throw new Error(label + ': VERIFY gate was not kept closed.');
+            if (expected && !result.report.includes(expected)) throw new Error(label + ': expected evidence not found: ' + expected);
+            console.log('PASS: ' + label + ' -> FAIL, Gate VERIFY CLOSED.');
+            return result;
+          }
+          function refreshBuildHash(dir) {
+            const log = fs.readFileSync(path.join(dir, 'BUILD_LOG.md'), 'utf8');
+            const hash = crypto.createHash('sha256').update(log, 'utf8').digest('hex');
+            const manifestPath = path.join(dir, 'VIBE.md');
+            const manifest = fs.readFileSync(manifestPath, 'utf8');
+            const updated = manifest.replace(/(Gate BUILD:\*\* OPEN[^\n]*SHA-256:\s*)[a-f0-9]{64}/i, '$1' + hash);
+            if (updated === manifest) throw new Error('Could not refresh BUILD_LOG SHA-256.');
+            fs.writeFileSync(manifestPath, updated);
+          }
+          function firstLoggedFile(dir) {
+            const log = fs.readFileSync(path.join(dir, 'BUILD_LOG.md'), 'utf8');
+            const tick = String.fromCharCode(96);
+            const line = log.split(/\r?\n/).find(value => value.trim().startsWith('- ' + tick) && value.trim().endsWith(tick));
+            if (!line) throw new Error('No file entry found in BUILD_LOG.');
+            return line.trim().slice(3, -1);
+          }
+          function writeCase(name, dir) {
+            const target = path.join(root, name);
+            fs.mkdirSync(target, { recursive: true });
+            for (const file of ['VERIFY_REPORT.md', 'VIBE.md', 'BUILD_LOG.md']) {
+              const source = path.join(dir, file);
+              if (fs.existsSync(source)) fs.copyFileSync(source, path.join(target, file));
+            }
+          }
+
+          // Remove a BUILD_LOG path while leaving the real file untouched.
+          {
+            const dir = project('log-entry-omitted');
+            const file = firstLoggedFile(dir);
+            const actual = path.join(dir, file);
+            const logPath = path.join(dir, 'BUILD_LOG.md');
+            const log = fs.readFileSync(logPath, 'utf8');
+            const tick = String.fromCharCode(96);
+            const line = '- ' + tick + file + tick;
+            if (!log.includes(line)) throw new Error('Expected BUILD_LOG entry not found.');
+            fs.writeFileSync(logPath, log.replace(line + '\n', ''));
+            if (!fs.statSync(actual).isFile()) throw new Error('Actual planned file should remain present.');
+            refreshBuildHash(dir);
+            assertFailClosed(dir, 'omitted BUILD_LOG entry with real file retained', 'مفقود من BUILD_LOG: ' + file);
+            if (!fs.statSync(actual).isFile()) throw new Error('VERIFY unexpectedly removed the real file.');
+            writeCase('01-log-entry-omitted', dir);
+          }
+
+          // Tamper with BUILD_LOG after BUILD without updating its recorded SHA-256.
+          {
+            const dir = project('build-log-tampered');
+            fs.appendFileSync(path.join(dir, 'BUILD_LOG.md'), '\nTampered after BUILD.\n');
+            const result = assertFailClosed(dir, 'BUILD_LOG changed after BUILD', 'عُدّل بعد BUILD');
+            if (!result.report.includes('تطابق SHA-256 لـ BUILD_LOG:** لا')) throw new Error('BUILD_LOG hash mismatch was not reported.');
+            writeCase('02-build-log-tampered', dir);
+          }
+
+          // Add a path absent from PLAN and refresh hash to isolate the list comparison.
+          {
+            const dir = project('unplanned-build-log-entry');
+            const extra = 'src/not-in-plan.verify-probe.ts';
+            const tick = String.fromCharCode(96);
+            fs.mkdirSync(path.dirname(path.join(dir, extra)), { recursive: true });
+            fs.writeFileSync(path.join(dir, extra), 'export const probe = true;\n');
+            const logPath = path.join(dir, 'BUILD_LOG.md');
+            const log = fs.readFileSync(logPath, 'utf8');
+            fs.writeFileSync(logPath, log.replace(/^---$/m, '- ' + tick + extra + tick + '\n\n---'));
+            refreshBuildHash(dir);
+            assertFailClosed(dir, 'BUILD_LOG contains a path absent from PLAN', 'غير موجود في PLAN: ' + extra);
+            writeCase('03-unplanned-file', dir);
+          }
+
+          // A planned file points outside the project; target contents must not be read.
+          {
+            const dir = project('external-symlink');
+            const file = firstLoggedFile(dir);
+            const planned = path.join(dir, file);
+            const original = fs.readFileSync(planned);
+            const externalTarget = path.join(root, 'outside-target.ts');
+            fs.writeFileSync(externalTarget, '// EXTERNAL_SENTINEL TODO TODO TODO {\n');
+            fs.rmSync(planned);
+            fs.symlinkSync(externalTarget, planned);
+            const result = assertFailClosed(dir, 'external symlink rejected before read', 'يشير خارج مجلد المشروع');
+            if (result.report.includes('EXTERNAL_SENTINEL')) throw new Error('External target content appears in report.');
+            fs.rmSync(planned);
+            fs.writeFileSync(planned, original);
+            command(startCli, ['start'], dir);
+            const repaired = fs.readFileSync(path.join(dir, 'VERIFY_REPORT.md'), 'utf8');
+            const repairedManifest = fs.readFileSync(path.join(dir, 'VIBE.md'), 'utf8');
+            if (!repaired.includes('**PASS**') || !repairedManifest.includes('Gate VERIFY:** OPEN')) {
+              throw new Error('VERIFY did not PASS after external symlink repair.');
+            }
+            console.log('PASS: external symlink repair -> VERIFY PASS, Gate VERIFY OPEN.');
+            writeCase('04-external-symlink-repaired-pass', dir);
+          }
+
+          // Broken symbolic link.
+          {
+            const dir = project('broken-symlink');
+            const file = firstLoggedFile(dir);
+            const planned = path.join(dir, file);
+            fs.rmSync(planned);
+            fs.symlinkSync(path.join(root, 'does-not-exist.ts'), planned);
+            assertFailClosed(dir, 'broken symlink rejected', 'الرابط الرمزي مكسور');
+            writeCase('05-broken-symlink', dir);
+          }
+
+          // Nested symlink chain whose final target is outside the project.
+          {
+            const dir = project('nested-symlink-chain');
+            const file = firstLoggedFile(dir);
+            const planned = path.join(dir, file);
+            const outside = path.join(root, 'nested-outside.ts');
+            const linkA = path.join(dir, 'link-a.ts');
+            const linkB = path.join(dir, 'link-b.ts');
+            fs.writeFileSync(outside, '// NESTED_EXTERNAL_SENTINEL TODO TODO {\n');
+            fs.symlinkSync(outside, linkA);
+            fs.symlinkSync(linkA, linkB);
+            fs.rmSync(planned);
+            fs.symlinkSync(linkB, planned);
+            const result = assertFailClosed(dir, 'nested symlink chain rejected', 'يشير خارج مجلد المشروع');
+            if (result.report.includes('NESTED_EXTERNAL_SENTINEL')) throw new Error('Nested external target was read.');
+            writeCase('06-nested-symlink-chain', dir);
+          }
+
+          console.log('PASS: corrective VERIFY integrity and symlink cases completed.');
+          NODE
+
+      - name: Upload corrective VERIFY evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-corrective-review-evidence
+          path: ${{ runner.temp }}/verify-corrective-cases/**
+          if-no-files-found: error
 
       - name: Upload VERIFY evidence
         if: success()
